@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import yaml
@@ -7,6 +8,7 @@ import yaml
 from tests.support import write_workflow
 from workflow_cockpit.services.definition import (
     DefinitionError,
+    InputSpec,
     WorkflowDefinitionResolver,
     definition_signature,
     inputs_to_argv,
@@ -176,6 +178,30 @@ class ValidationTests(unittest.TestCase):
         resolved, errors = validate_inputs(definition, {"spec": "x"})
         self.assertEqual(errors, {})
         self.assertNotIn("verdict", resolved)
+
+    def test_number_round_trip(self):
+        definition = replace(self.definition, inputs=(InputSpec("n", type="number"),))
+        for number in (2**53 + 1, -(2**53 + 1), 10**400, 1.25):
+            for value in (number, str(number)):
+                with self.subTest(value=value):
+                    resolved, errors = validate_inputs(definition, {"n": value})
+                    self.assertEqual(errors, {})
+                    self.assertEqual(resolved["n"], number)
+                    self.assertEqual(inputs_to_argv(resolved), ["-i", f"n={number}"])
+
+    def test_number_rejects_booleans_and_nonfinite_values(self):
+        definition = replace(self.definition, inputs=(InputSpec("n", type="number"),))
+        for value in (True, False, "inf", "-Inf", "+INF", "NaN", "1e400", float("nan")):
+            with self.subTest(value=value):
+                resolved, errors = validate_inputs(definition, {"n": value})
+                self.assertEqual(resolved, {})
+                self.assertIn("expected a number", errors["n"])
+
+    def test_enum_distinguishes_booleans_from_numbers(self):
+        for kind, allowed, value in (("number", True, 1), ("boolean", 0, False)):
+            spec = InputSpec("n", type=kind, enum=(allowed,))
+            _, errors = validate_inputs(replace(self.definition, inputs=(spec,)), {"n": value})
+            self.assertIn("not in allowed values", errors["n"])
 
     def test_inputs_to_argv(self):
         argv = inputs_to_argv({"spec": "a b", "publish": True})
