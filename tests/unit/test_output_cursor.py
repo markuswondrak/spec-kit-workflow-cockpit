@@ -106,5 +106,43 @@ class OutputCursorTests(unittest.TestCase):
         self.assertEqual((update.lines, update.reset), (("b",), True))
 
 
+    def test_blocked_after_submission_keeps_the_frozen_watermark(self):
+        self.adv(snap(["a"], gate=gate()))
+        self.adv(snap(["a", "b"], gate=gate(GateState.SUBMITTED)))
+        self.adv(snap(["a", "b", "c"], gate=gate(GateState.BLOCKED)))
+        update = self.adv(snap(["a", "b", "c", "d"]))
+        self.assertEqual((update.lines, update.reset), (("b", "c", "d"), True))
+
+    def test_retry_returning_to_ready_moves_the_watermark(self):
+        self.adv(snap(["a"], gate=gate()))
+        self.adv(snap(["a", "b"], gate=gate(GateState.SUBMITTED)))
+        self.adv(snap(["a", "b", "c"], gate=gate()))
+        update = self.adv(snap(["a", "b", "c", "d"]))
+        self.assertEqual((update.lines, update.reset), (("d",), True))
+
+    def test_truncation_marker_fits_the_bounded_panel(self):
+        cursor = OutputCursor(max_lines=3)
+        cursor.advance(snap(["a"], gate=gate()), MARK)
+        update = cursor.advance(snap(["x", "y", "z"], emitted=50), MARK)
+        self.assertEqual(update.lines, (MARK, "y", "z"))
+
+    def test_engine_side_abort_keeps_output(self):
+        self.adv(snap(["a"], gate=gate()))
+        outcome = Outcome(kind=OutcomeKind.FAILURE, engine_status="aborted")
+        update = self.adv(snap(["a", "b"], status="failure", outcome=outcome))
+        self.assertFalse(update.reset)
+
+    def test_silent_failure_after_gate_keeps_output(self):
+        self.adv(snap(["a"], gate=gate()))
+        outcome = Outcome(kind=OutcomeKind.FAILURE)
+        self.assertIsNone(self.adv(snap(["a"], status="failure", outcome=outcome)))
+
+    def test_stale_snapshot_never_clears(self):
+        self.adv(snap(["a"], gate=gate()))
+        stale = snap(["a", "b"])
+        stale = RunSnapshot(**{**stale.__dict__, "stale": True})
+        self.assertFalse(self.adv(stale).reset)
+
+
 if __name__ == "__main__":
     unittest.main()

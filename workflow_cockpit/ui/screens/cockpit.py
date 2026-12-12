@@ -64,7 +64,7 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         self._init_run_poll(session)
         self._editor_launcher = editor_launcher or default_editor_launcher
         self._editor_env = editor_env or editor_environment
-        self._output_cursor = OutputCursor()
+        self._output_cursor = OutputCursor(EngineOutput.MAX_COPY_LINES)
         self._output_expanded = False
         self._held_mode: str | None = None
         self._focus_mode: str | None = None

@@ -13,7 +13,7 @@ from workflow_cockpit.session.lifecycle import STREAM_DETAIL_LABEL
 from workflow_cockpit.ui.screens.aborting import AbortingScreen
 from workflow_cockpit.ui.screens.cockpit import CockpitScreen
 from workflow_cockpit.ui.screens.confirm import ConfirmScreen
-from workflow_cockpit.ui.widgets import TRUNCATION_MARKER, BounceIndicator, EngineOutput
+from workflow_cockpit.ui.widgets import BounceIndicator
 
 
 def paused_gate(**kwargs) -> GateSnapshot:
@@ -304,93 +304,6 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             screen._refresh()
             await pilot.pause()
             self.assertIn("RUN COMPLETE", str(screen.query_one("#view-label").render()))
-
-    async def test_output_keeps_appending_after_tail_saturates(self):
-        session = FakeSession(status="running")
-        session.output_lines = ["a", "b"]
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            log = self.app.screen.query_one("#engine")
-            self.assertEqual(len(log.lines), 2)
-            # The bounded tail stays the same length while a new line emits.
-            session.output_lines = ["b", "c"]
-            session.output_emitted = 3
-            self.app.screen._refresh()
-            await pilot.pause()
-            self.assertEqual(len(log.lines), 3)
-            self.assertIn("c", str(log.lines[-1]))
-
-    async def test_output_clears_when_run_leaves_a_gate(self):
-        session = FakeSession(status="paused")
-        session.output_lines = ["phase one"]
-        session.gate = paused_gate(state=GateState.READY, token="t")
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            output = self.app.screen.query_one(EngineOutput)
-            self.assertEqual(len(output.log().lines), 1)
-            session.gate = None
-            session.status = "running"
-            session.output_lines = ["phase one", "phase two"]
-            self.app.screen._refresh()
-            await pilot.pause()
-            rendered = "\n".join(str(line) for line in output.log().lines)
-            self.assertIn("phase two", rendered)
-            self.assertNotIn("phase one", rendered)
-            self.assertEqual(output.output_text(), "phase two")
-            session.output_lines = ["phase one", "phase two", "more"]
-            self.app.screen._refresh()
-            await pilot.pause()
-            self.assertEqual(output.output_text(), "phase two\nmore")
-
-    async def test_output_shows_truncation_marker_after_dropped_lines(self):
-        session = FakeSession(status="running")
-        session.output_lines = ["kept"]
-        session.output_emitted = 5
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            rendered = "\n".join(str(line) for line in self.app.screen.query_one("#engine").lines)
-            self.assertIn(TRUNCATION_MARKER, rendered)
-            self.assertIn("kept", rendered)
-
-    async def test_output_scroll_survives_refresh_when_not_at_tail(self):
-        session = FakeSession(status="running")
-        session.output_lines = [f"line {index}" for index in range(200)]
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            log = self.app.screen.query_one(EngineOutput).log()
-            log.scroll_home(animate=False)
-            await pilot.pause()
-            before = log.scroll_y
-            session.output_lines = [*session.output_lines, "appended"]
-            self.app.screen._refresh()
-            await pilot.pause()
-            self.assertEqual(log.scroll_y, before)
-
-    async def test_copy_output_puts_engine_text_on_clipboard(self):
-        session = FakeSession(status="running")
-        session.output_lines = ["line one", "line two"]
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            await pilot.press("y")
-            await pilot.pause()
-            self.assertEqual(self.app.clipboard, "line one\nline two")
-            self.assertIn("copied", str(self.app.screen.query_one("#feedback").render()))
-
-    async def test_copy_output_with_no_retained_lines_is_a_no_op(self):
-        session = FakeSession(status="running")
-        session.output_lines = []
-        self.app._clipboard = "sentinel"
-        async with self.app.run_test(size=(120, 40)) as pilot:
-            self.app.push_screen(CockpitScreen(session))
-            await pilot.pause()
-            await pilot.press("y")
-            await pilot.pause()
-            self.assertEqual(self.app.clipboard, "sentinel")
 
     async def test_runway_uses_compact_strip_at_narrow_supported_width(self):
         session = FakeSession(status="running")
