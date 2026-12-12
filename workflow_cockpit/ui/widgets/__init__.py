@@ -234,7 +234,7 @@ class EngineOutput(Vertical):
 
     def append_lines(self, lines: list[str], reset: bool = False) -> None:
         log = self.log()
-        at_tail = log.scroll_y >= max(0, log.virtual_size.height - log.size.height)
+        at_tail = reset or log.scroll_y >= max(0, log.virtual_size.height - log.size.height)
         if reset:
             log.clear()
             self._copy_lines.clear()

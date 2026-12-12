@@ -321,6 +321,29 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(log.lines), 3)
             self.assertIn("c", str(log.lines[-1]))
 
+    async def test_output_clears_when_run_leaves_a_gate(self):
+        session = FakeSession(status="paused")
+        session.output_lines = ["phase one"]
+        session.gate = paused_gate(state=GateState.READY, token="t")
+        async with self.app.run_test(size=(120, 40)) as pilot:
+            self.app.push_screen(CockpitScreen(session))
+            await pilot.pause()
+            output = self.app.screen.query_one(EngineOutput)
+            self.assertEqual(len(output.log().lines), 1)
+            session.gate = None
+            session.status = "running"
+            session.output_lines = ["phase one", "phase two"]
+            self.app.screen._refresh()
+            await pilot.pause()
+            rendered = "\n".join(str(line) for line in output.log().lines)
+            self.assertIn("phase two", rendered)
+            self.assertNotIn("phase one", rendered)
+            self.assertEqual(output.output_text(), "phase two")
+            session.output_lines = ["phase one", "phase two", "more"]
+            self.app.screen._refresh()
+            await pilot.pause()
+            self.assertEqual(output.output_text(), "phase two\nmore")
+
     async def test_output_shows_truncation_marker_after_dropped_lines(self):
         session = FakeSession(status="running")
         session.output_lines = ["kept"]

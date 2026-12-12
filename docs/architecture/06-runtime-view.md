@@ -116,7 +116,10 @@ sequenceDiagram
 ```
 
 `PtySession` streams output through `OutputNormalizer` into a bounded `RichLog`. `log.jsonl` remains
-the complete source; output is diagnostic, not a second state model.
+the complete source; output is diagnostic, not a second state model. When the snapshot shows the run
+leaving a gate for another step (and not aborting), `EngineOutput` restarts so only the new phase is
+shown; the decision uses the snapshot's gate and outcome, never log text, and the panel stays bounded
+with its truncation marker.
 
 ## Gate decision
 

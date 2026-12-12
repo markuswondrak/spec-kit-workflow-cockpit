@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..services.graph import resolve_declared_id
 from ..services.projection import GraphProjection, NodeState
-from ..services.snapshot import GateState, RunSnapshot
+from ..services.snapshot import GateState, OutcomeKind, RunSnapshot
 from ..session.resume import ResumeDecision
 
 STATUS_GRAMMAR: dict[str, tuple[str, str]] = {
@@ -71,6 +71,73 @@ def default_focus_mode(snapshot: RunSnapshot) -> str:
     if snapshot.gate is not None:
         return "gate"
     return "output"
+
+
+@dataclass(frozen=True)
+class OutputUpdate:
+    """One change to apply to the engine output panel."""
+
+    lines: tuple[str, ...]
+    reset: bool = False
+
+
+class OutputCursor:
+    """Track what the output panel shows and when a new phase starts.
+
+    Output is appended incrementally from the supervisor's monotonic
+    ``output_emitted`` counter. When the run leaves a gate for another step the
+    panel restarts, so only the new phase is shown. The decision is driven by
+    the snapshot's gate and outcome, never by log text. The watermark taken
+    while the gate is still decidable keeps the first lines of the resumed
+    engine process, which can arrive before ``state.json`` advances.
+    """
+
+    def __init__(self) -> None:
+        self._written = 0
+        self._gate_key: tuple | None = None
+        self._gate_emitted = 0
+
+    @staticmethod
+    def _key(snapshot: RunSnapshot) -> tuple | None:
+        gate = snapshot.gate
+        if gate is None or snapshot.terminal:
+            return None
+        return (gate.scope_path, gate.runtime_step_id)
+
+    def advance(self, snapshot: RunSnapshot, truncation_marker: str) -> OutputUpdate | None:
+        emitted = snapshot.output_emitted
+        key = self._key(snapshot)
+        aborted = snapshot.status in ("aborting", "aborted") or (
+            snapshot.outcome is not None and snapshot.outcome.kind is OutcomeKind.ABORT
+        )
+        leaving = self._gate_key is not None and key != self._gate_key and not aborted
+        update: OutputUpdate | None
+        if leaving:
+            update = self._windowed(snapshot, emitted - self._gate_emitted, truncation_marker, reset=True)
+            self._written = emitted
+        else:
+            update = self._windowed(snapshot, emitted - self._written, truncation_marker, reset=False)
+            if update is not None:
+                self._written = emitted
+        if key is None:
+            self._gate_key = None
+        elif key != self._gate_key or snapshot.gate.state in (GateState.READY, GateState.BLOCKED):
+            # Freeze the watermark once a choice is submitted; later lines may
+            # already belong to the next phase.
+            self._gate_emitted = emitted
+            self._gate_key = key
+        return update
+
+    @staticmethod
+    def _windowed(
+        snapshot: RunSnapshot, delta: int, truncation_marker: str, *, reset: bool
+    ) -> OutputUpdate | None:
+        tail = tuple(snapshot.output_tail)
+        if delta <= 0:
+            return OutputUpdate((), True) if reset else None
+        if delta > len(tail):
+            return OutputUpdate((truncation_marker, *tail), True)
+        return OutputUpdate(tail[-delta:], reset)
 
 
 GATE_BUTTON_LIMIT = 3
