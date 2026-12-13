@@ -1,6 +1,8 @@
 {
-  "default": { "model": "opencode-go/glm-5.3-flash" },
-  "plan": { "model": "github-copilot/claude-sonnet-5.5" },
-  "implement": { "model": "opencode-go/deepseek-v4.1-flash" },
-  "converge": { "model": "github-copilot/claude-sonnet-5.5" }
+  "default": { "model": "auto" },
+  "documentation": { "model": "gpt-6.1-terra", "reasoning_effort": "medium" },
+  "doc-check": { "model": "gpt-6.1-terra", "reasoning_effort": "medium" },
+  "doc-check-partial": { "model": "gpt-6.1-terra", "reasoning_effort": "medium" },
+  "finish": { "model": "gpt-6.1-terra", "reasoning_effort": "medium" },
+  "finish-partial": { "model": "gpt-6.1-terra", "reasoning_effort": "medium" }
 }

@@ -49,11 +49,13 @@ scripts/setup-speckit.sh --source github
 workflow-cockpit
 ```
 
-Start the Cockpit and select **Spec-Kit Extended Flow — Feature Flow** or
-**Spec-Kit Extended Flow — Quick Flow**. The feature workflow runs the standard Spec-Kit sequence:
+Use Spec Kit 1.4.0 or newer and install the Copilot integration before refreshing an
+existing project. Start the Cockpit and select **Spec-Kit Extended Flow — Router**
+or a child workflow directly. The feature workflow runs the standard Spec-Kit sequence:
 `specify`, review gates, `plan`, `tasks`, `analyze`, `implement`, `converge`, documentation
 reconciliation, and finish. Review the generated specification and plan at their gates before
-approving them. Use Quick Flow for trivial changes.
+approving them. Use Quick Flow for trivial changes. See the catalog guide for
+router prerequisites, Fusion settings and the automatic router's data boundary.
 
 For local development against an unreleased sibling checkout:
 
