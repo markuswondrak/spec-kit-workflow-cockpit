@@ -9,6 +9,7 @@ when the input is required.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -56,16 +57,29 @@ def parse_inputs(raw: Any) -> tuple[InputSpec, ...]:
     return tuple(specs)
 
 
+def _number(name: str, value: Any) -> int | float:
+    if isinstance(value, bool):
+        raise ValueError(f"Input {name!r} expected a number.")
+    if isinstance(value, int):
+        return value
+    try:
+        if isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                pass  # Decimal or scientific notation.
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Input {name!r} expected a number, got {value!r}.") from None
+    return int(number) if number.is_integer() else number
+
+
 def coerce_input_value(name: str, value: Any, spec: InputSpec) -> Any:
     """Coerce one value to its declared type, mirroring the engine."""
     if spec.type == "number":
-        if isinstance(value, bool):
-            raise ValueError(f"Input {name!r} expected a number.")
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            raise ValueError(f"Input {name!r} expected a number, got {value!r}.") from None
-        coerced: Any = int(number) if number == int(number) else number
+        coerced: Any = _number(name, value)
     elif spec.type == "boolean":
         if isinstance(value, str):
             lowered = value.strip().lower()
@@ -84,14 +98,15 @@ def coerce_input_value(name: str, value: Any, spec: InputSpec) -> Any:
             raise ValueError(f"Input {name!r} expected a string, got {value!r}.")
         coerced = value
 
-    if spec.enum is not None and coerced not in spec.enum:
+    # Python considers True == 1 and False == 0, but workflow enums distinguish them.
+    if spec.enum is not None and not any(
+        isinstance(coerced, bool) == isinstance(option, bool) and coerced == option for option in spec.enum
+    ):
         raise ValueError(f"Input {name!r} value {coerced!r} not in allowed values: {list(spec.enum)}.")
     return coerced
 
 
-def validate_inputs(
-    definition: WorkflowDefinition, provided: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, str]]:
+def validate_inputs(definition: WorkflowDefinition, provided: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     """Return (resolved_values, field_errors) for a schema-driven form."""
     resolved: dict[str, Any] = {}
     errors: dict[str, str] = {}

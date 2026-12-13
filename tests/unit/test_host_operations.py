@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tests.fakes import FakeSession
@@ -12,6 +14,7 @@ from tests.fixtures import run_trees as rt
 from workflow_cockpit.host import protocol as p
 from workflow_cockpit.host.lifetime import HostLifetime
 from workflow_cockpit.host.operations import HostOperations
+from workflow_cockpit.services.definition import InputSpec, validate_inputs
 from workflow_cockpit.services.snapshot import GateSnapshot, GateState
 
 
@@ -64,6 +67,17 @@ class HostOperationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("spec", result["errors"])
         ok = await self.dispatch("validate", {"workflow_id": "demo", "values": {"spec": "x"}})
         self.assertTrue(ok["valid"])
+
+    async def test_validate_number_returns_exact_values_and_field_errors(self):
+        definition = replace(self.session.definition, inputs=(InputSpec("n", type="number"),))
+        self.session.validate = partial(validate_inputs, definition)
+        for value in ("inf", "nan", True):
+            result = await self.dispatch("validate", {"workflow_id": "demo", "values": {"n": value}})
+            self.assertFalse(result["valid"])
+            self.assertIn("expected a number", result["errors"]["n"])
+        args = {"workflow_id": "demo", "values": {"n": "9007199254740993"}}
+        result = await self.dispatch("validate", args)
+        self.assertEqual(result["values"], {"n": 9007199254740993})
 
     async def test_status_reports_host_claim_and_run(self):
         result = await self.dispatch("status")
