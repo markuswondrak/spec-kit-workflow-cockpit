@@ -72,11 +72,11 @@ request and optional project context to an external service; review and configur
 an appropriate backend before using it. Do not send sensitive project content.
 
 The project `model.config.json` selects Copilot's `auto` model by default and
-GPT-6.1 Terra with medium reasoning for documentation and finish steps. Fusion
-High is a Copilot CLI user setting, not a workflow model or reasoning-effort
-value: select `fusionTier` = `high` in Copilot's user configuration. This
-affects other new Auto sessions too. Run-level model or reasoning overrides take
-precedence over the project file.
+GPT-6.1 Terra with medium reasoning for bug fixes, convergence fixes,
+documentation, and finish steps. Fusion High is a Copilot CLI user setting, not
+a workflow model or reasoning-effort value: select `fusionTier` = `high` in
+Copilot's user configuration. This affects other new Auto sessions too.
+Run-level model or reasoning overrides take precedence over the project file.
 
 To trial the optional Explain Me `after_plan` hook, prepare a reviewed local
 checkout at commit `9d63e3b209880a5a5ec5a4b76063d95ff4577047` and pass

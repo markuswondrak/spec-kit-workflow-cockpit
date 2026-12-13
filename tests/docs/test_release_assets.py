@@ -98,7 +98,15 @@ class ReleaseAssetTests(unittest.TestCase):
     def test_dogfood_models_use_fusion_and_terra(self):
         config = json.loads(read(ROOT / "model.config.json"))
         self.assertEqual(config["default"], {"model": "auto"})
-        for step in ("documentation", "doc-check", "doc-check-partial", "finish", "finish-partial"):
+        for step in (
+            "bug-fix",
+            "converge-implement-run",
+            "documentation",
+            "doc-check",
+            "doc-check-partial",
+            "finish",
+            "finish-partial",
+        ):
             self.assertEqual(
                 config[step],
                 {"model": "gpt-6.1-terra", "reasoning_effort": "medium"},
