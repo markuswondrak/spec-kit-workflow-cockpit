@@ -102,6 +102,15 @@ class GateCoordinatorStructuredTests(unittest.TestCase):
         self.assertTrue(gate.token)
         self.assertEqual(gate.options, ("approve", "reject"))
 
+    def test_structured_gate_waits_for_the_previous_commands_output(self):
+        coordinator = self.make()
+        state = paused_state()
+        pending = coordinator.project(state=state, run_id="run-1", condition=condition(reaped=False))
+        self.assertEqual(pending.state, GateState.BLOCKED)
+        self.assertIsNone(pending.token)
+        ready = coordinator.project(state=state, run_id="run-1", condition=condition())
+        self.assertTrue(ready.selectable)
+
     def test_structured_submission_resumes_and_then_reads_submitted(self):
         coordinator = self.make()
         gate = coordinator.project(

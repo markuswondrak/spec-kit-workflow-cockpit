@@ -66,9 +66,6 @@ class SessionTests(unittest.TestCase):
             git=kwargs.pop("git", FakeGit()),
             review_source=kwargs.pop("review_source", FakeReviewService()),
         )
-        context_writer = kwargs.pop("context_writer", None)
-        if context_writer is not None:
-            services = replace(services, context_writer=context_writer)
         engine = replace(
             EngineRuntime.for_environment(environment, clock=kwargs.pop("clock", lambda: 10.0)),
             supervisor=self.supervisor,
@@ -91,29 +88,6 @@ class SessionTests(unittest.TestCase):
         self.assertIn("workflow", self.supervisor.started_argv)
         self.assertIn("demo", self.supervisor.started_argv)
         self.assertIs(self.supervisor.stdin_policy, StdinPolicy.DEVNULL)
-
-    def test_start_writes_context_index(self):
-        session = self.make_session()
-        session.select("demo")
-        snapshot = session.start({"spec": "search"})
-        self.assertEqual(snapshot.context_path, ".specify/workflows/runs/current_run")
-        self.assertEqual(snapshot.context_error, "")
-        self.assertTrue(
-            (self.root / ".specify" / "workflows" / "runs" / "current_run").is_file()
-        )
-
-    def test_context_failure_does_not_interrupt_run(self):
-        class BrokenWriter:
-            def write(self, **_kwargs):
-                raise RuntimeError("disk full")
-
-        session = self.make_session(context_writer=BrokenWriter())
-        session.select("demo")
-        snapshot = session.start({"spec": "search"})
-        self.assertTrue(snapshot.run_id.startswith("cockpit-"))
-        self.assertEqual(snapshot.context_path, "")
-        self.assertIn("disk full", snapshot.context_error)
-        self.assertIn("disk full", session.context_error)
 
     def test_start_acquires_ownership_claim_once_run_dir_exists(self):
         session = self.make_session()

@@ -190,11 +190,11 @@ class GateDecisionCoordinator:
                 GateState.BLOCKED,
                 reason="The persisted gate is not paused; only Abort is available.",
             )
-        if condition.live:
+        if condition.live or not condition.reaped:
             return self._snapshot(
                 target,
                 GateState.BLOCKED,
-                reason="The engine is still running; wait for the gate to pause.",
+                reason="Wait for the engine command to finish before choosing a gate option.",
             )
         if self._attempt is None:
             self._attempt = self._new_attempt(key)
@@ -231,7 +231,7 @@ class GateDecisionCoordinator:
             # resume is spawned on confirmation; a live resumed child is then
             # treated exactly like a started interactive gate.
             if state.status == "paused":
-                return ""
+                return "" if condition.reaped else "Wait for the previous engine command to finish."
             if state.status == "running" and condition.live and condition.stdin_pty:
                 return ""
             if state.status == "running":

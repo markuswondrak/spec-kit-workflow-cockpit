@@ -298,7 +298,9 @@ class HostServer:
         # A session with no run yet reports an "initializing" placeholder status;
         # lifetime must see that as "no run", not as a running step.
         run_id = getattr(snapshot, "run_id", "") or ""
-        status = getattr(snapshot, "engine_status", None) or getattr(snapshot, "status", None)
+        status = getattr(snapshot, "status", None)
+        if not getattr(snapshot, "terminal", False):
+            status = getattr(snapshot, "engine_status", None) or status
         state = self.lifetime.observe(
             run_status=status if run_id else None,
             clients=len(self._clients),

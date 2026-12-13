@@ -18,7 +18,9 @@ import yaml
 
 from .launch_definition import MAX_LAUNCH_WORKFLOW_BYTES
 from .limits import MAX_STATE_BYTES
+from .registry import RegistryError
 from .run_claim import ClaimState
+from .workflow_origin import WorkflowOrigin
 
 #: Maximum number of run directories inspected per discovery.
 MAX_RUNS = 200
@@ -61,6 +63,7 @@ class RunDescriptor:
     is_default: bool = False
     #: False when ``state.json`` holds an execution version Cockpit cannot read.
     execution_supported: bool = True
+    adoption_blocker: str = ""
 
     @property
     def adoptable(self) -> bool:
@@ -68,6 +71,7 @@ class RunDescriptor:
         return (
             self.usable
             and self.execution_supported
+            and not self.adoption_blocker
             and self.launch_copy
             and self.status in ("paused", "failed")
             and self.claim_state in (ClaimState.NONE, ClaimState.OWNED, ClaimState.STALE)
@@ -92,7 +96,8 @@ def _read_bounded(path: Path, max_bytes: int) -> tuple[bytes | None, str]:
     if before.st_size > max_bytes:
         return None, f"{path.name} exceeds {max_bytes} bytes"
     try:
-        raw = path.read_bytes()
+        with path.open("rb") as handle:
+            raw = handle.read(max_bytes + 1)
     except OSError:
         return None, f"{path.name} could not be read"
     try:
@@ -145,9 +150,10 @@ class RunCatalog:
             candidates.append((mtime, entry.name))
         candidates.sort(key=lambda item: item[0], reverse=True)
         descriptors: list[RunDescriptor] = []
+        registries: dict[Path, dict[str, Any] | RegistryError] = {}
         for _mtime, run_id in candidates[: self.max_runs]:
             try:
-                descriptors.append(self.describe(run_id))
+                descriptors.append(self._describe(run_id, registries))
             except RunCatalogError as exc:
                 descriptors.append(
                     RunDescriptor(
@@ -161,6 +167,11 @@ class RunCatalog:
 
     def describe(self, run_id: str) -> RunDescriptor:
         """Describe one run directory from its persisted files."""
+        return self._describe(run_id, {})
+
+    def _describe(
+        self, run_id: str, registries: dict[Path, dict[str, Any] | RegistryError]
+    ) -> RunDescriptor:
         run_dir = self.runs_dir / run_id
         if not run_dir.is_dir():
             raise RunCatalogError(f"Run directory is missing: {run_id}")
@@ -195,6 +206,11 @@ class RunCatalog:
                 claim_state=self._claim_state(run_id),
             )
         execution_error = _execution_support_error(state)
+        adoption_blocker = ""
+        if not (execution_error or launch_error) and state["status"] in ("paused", "failed"):
+            adoption_blocker = WorkflowOrigin.from_state(state).resume_refusal(
+                self.project_root, _state_string(state, "workflow_id"), registries
+            )
         return RunDescriptor(
             run_id=run_id,
             workflow_id=workflow_id,
@@ -207,12 +223,13 @@ class RunCatalog:
             reason=(
                 f"{execution_error}; this run can be viewed but not adopted."
                 if execution_error
-                else ""
+                else adoption_blocker
             ),
             launch_copy=launch_error == "",
             claim_state=self._claim_state(run_id),
             is_default=run_id == current_run_id,
             execution_supported=not execution_error,
+            adoption_blocker=adoption_blocker,
         )
 
     def _read_state(self, run_dir: Path) -> tuple[dict[str, Any], str]:

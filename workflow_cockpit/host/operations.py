@@ -230,11 +230,11 @@ class HostOperations:
             snapshot = await asyncio.to_thread(self.session.adopt, run_id)
         except Exception as exc:  # noqa: BLE001 - map every adoption refusal
             message = str(exc)
-            code = p.CLAIM_LIVE_FOREIGN if "live Cockpit" in message else p.BAD_REQUEST
+            foreign = "live Cockpit" in message
             raise p.HostError(
-                code,
+                p.CLAIM_LIVE_FOREIGN if foreign else p.BAD_REQUEST,
                 message,
-                "wait for the foreign owner to exit, or pick another run",
+                "wait for the foreign owner to exit, or pick another run" if foreign else "see the refusal reason",
                 {"run_id": run_id},
             ) from exc
         return {"run": run_summary(snapshot)}

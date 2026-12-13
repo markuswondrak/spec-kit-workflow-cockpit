@@ -23,7 +23,9 @@ Widen adoption from `paused` to `{paused, failed}` in one place each: `RunDescri
 and `RunAdopter.prepare`. `completed`, `aborted`, `running`, `initializing`, unusable, and unknown
 statuses stay read-only, and a `live_foreign` claim is never adoptable. All existing guards (usable
 launch copy, no live foreign owner, claim acquisition, launch-copy parse with claim release on
-failure) are unchanged.
+failure) still apply. The resume guard in ADR 0010 also applies to failed runs: an unavailable
+installed owner or a disabled workflow keeps a run view-only. Cockpit reports why adoption was
+refused and never enables the workflow itself.
 
 For an adopted failed run, add one explicit, confirmed, write-once **Resume** lifecycle action:
 
@@ -39,6 +41,9 @@ For an adopted failed run, add one explicit, confirmed, write-once **Resume** li
    advances, and a fresh failure afterwards mints a new token.
 4. Persisted run files stay authoritative: post-resume status is re-read from `state.json`, no new
    run identity, branch, or worktree is allocated, and the launch copy still governs the definition.
+   A non-zero exit can add a bounded diagnostic from that invocation. Structured gate resumes
+   prefer a JSON `error` on stdout to normalized stderr; bare resumes keep their existing command
+   and report a bounded stream excerpt. Neither changes the write-once ledger or persisted status.
 
 ## Consequences
 
@@ -47,8 +52,7 @@ For an adopted failed run, add one explicit, confirmed, write-once **Resume** li
   signal or write is ever sent on the strength of a guess.
 - Exactly one resume is issued per confirmation; a refused or failed resume leaves the run
   resumable and surfaces the reason.
-- Adoption and discovery behavior, the gate decision path, Abort, and the context index are reused
-  unchanged.
+- The gate decision path, Abort, and the adopted-run context index are reused.
 
 ## Rejected alternatives
 

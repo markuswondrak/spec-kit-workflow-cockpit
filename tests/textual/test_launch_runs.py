@@ -127,6 +127,28 @@ class LaunchRunsTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.read_only)
             self.assertIsInstance(self.app.screen, CockpitScreen)
 
+    async def test_disabled_workflow_offers_inspection_with_enable_guidance(self):
+        session = FakeSession()
+        guidance = "Workflow 'demo' is disabled. Enable with: specify workflow enable demo"
+        session.existing_runs = (descriptor("cockpit-disabled", adoption_blocker=guidance),)
+        async with self.app.run_test(size=(120, 45)) as pilot:
+            screen = LaunchScreen(session)
+            self.app.push_screen(screen)
+            await pilot.pause()
+            listing = screen.query_one("#existing-runs", ExistingRunsList)
+            self.assertIn("read-only", str(listing.get_option_at_index(0).prompt))
+            listing.focus()
+            listing.highlighted = 0
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIsInstance(self.app.screen, ConfirmScreen)
+            notes = [str(widget.render()) for widget in self.app.screen.query(".muted")]
+            self.assertIn(guidance, " ".join(notes))
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            self.assertEqual(session.inspected_run, "cockpit-disabled")
+            self.assertIsNone(session.adopted_run)
+
     async def test_selecting_running_run_inspects_and_switches(self):
         from workflow_cockpit.ui.screens.cockpit import CockpitScreen
 

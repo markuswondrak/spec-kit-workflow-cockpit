@@ -104,6 +104,17 @@ class ResumeCoordinatorTests(unittest.TestCase):
                 self.assertFalse(decision.available)
                 self.assertIsNone(decision.token)
 
+    def test_resume_waits_for_the_previous_commands_output(self):
+        coordinator, supervisor = self.make()
+        state = failed_state()
+        finishing = condition(reaped=False)
+        ready = coordinator.project(state=state, run_id="run-1", condition=condition())
+        decision = coordinator.project(state=state, run_id="run-1", condition=finishing)
+        self.assertFalse(decision.available)
+        with self.assertRaisesRegex(ResumeError, "previous engine command"):
+            coordinator.submit(token=ready.token, state=state, run_id="run-1", condition=finishing)
+        self.assertEqual(supervisor.resume_calls, [])
+
     def test_submit_issues_exactly_one_bare_resume_and_consumes_token(self):
         coordinator, supervisor = self.make()
         state = failed_state()

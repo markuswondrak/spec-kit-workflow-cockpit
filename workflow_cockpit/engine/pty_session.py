@@ -1,14 +1,18 @@
-"""Incremental, non-blocking reads from an internal output PTY."""
+"""Incremental reads from the engine's PTY and optional structured stdout."""
 
 from __future__ import annotations
 
 import errno
 import os
+import selectors
 import threading
 from collections.abc import Callable
 from enum import Enum
+from typing import BinaryIO
 
 _IO_ERRORS = (errno.EIO, errno.EBADF, errno.EINVAL)
+_DRAIN_SECONDS = 0.25
+_READ_POLL_SECONDS = 0.05
 
 
 class WriteOutcome(str, Enum):
@@ -33,12 +37,20 @@ class PtySession:
         master_fd: int,
         on_chunk: Callable[[bytes], None],
         read_size: int = 65536,
+        *,
+        stdout: BinaryIO | None = None,
+        on_stdout: Callable[[bytes], None] | None = None,
     ) -> None:
         self.master_fd = master_fd
         self._on_chunk = on_chunk
         self._read_size = read_size
+        self._stdout = stdout
+        self._on_stdout = on_stdout
         self._stop = threading.Event()
+        self._finished = threading.Event()
+        self._stdout_complete = False
         self._thread: threading.Thread | None = None
+        self._closed = False
         self.exit_reason: str | None = None
 
     def start(self) -> None:
@@ -48,25 +60,31 @@ class PtySession:
         self._thread.start()
 
     def _run(self) -> None:
-        while not self._stop.is_set():
-            try:
-                data = os.read(self.master_fd, self._read_size)
-            except OSError as exc:
-                if exc.errno in _IO_ERRORS:
-                    self.exit_reason = "closed"
-                    break
-                if self._stop.is_set():
-                    break
-                self.exit_reason = f"error:{exc.errno}"
-                break
-            if not data:
-                self.exit_reason = "eof"
-                break
-            try:
-                self._on_chunk(data)
-            except Exception:
-                self.exit_reason = "consumer"
-                break
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.master_fd, selectors.EVENT_READ, self._on_chunk)
+                if self._stdout is not None:
+                    selector.register(self._stdout, selectors.EVENT_READ, self._on_stdout)
+                while selector.get_map() and not self._stop.is_set():
+                    for key, _ in selector.select(timeout=_READ_POLL_SECONDS):
+                        try:
+                            data = os.read(key.fd, self._read_size)
+                        except OSError as exc:
+                            if exc.errno != errno.EIO or key.fd != self.master_fd:
+                                self.exit_reason = f"error:{exc.errno}"
+                                return
+                            data = b""  # PTYs report EIO when the slave closes on Linux.
+                        if data:
+                            key.data(data)
+                        else:
+                            if key.fileobj is self._stdout:
+                                self._stdout_complete = True
+                            selector.unregister(key.fileobj)
+                self.exit_reason = "eof" if not selector.get_map() else "closed"
+        except Exception:
+            self.exit_reason = "consumer"
+        finally:
+            self._finished.set()
 
     def write(self, data: bytes) -> WriteOutcome:
         """Write the complete payload, classifying the result.
@@ -95,11 +113,22 @@ class PtySession:
             written += count
         return WriteOutcome.WRITTEN
 
-    def close(self) -> None:
+    def finish(self) -> bool:
+        """Drain output after child exit without waiting on inherited descriptors."""
+        self._finished.wait(_DRAIN_SECONDS)
+        self.close()
+        return self._stdout_complete
+
+    def stop_reading(self) -> None:
         self._stop.set()
-        try:
-            os.close(self.master_fd)
-        except OSError:
-            pass
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.stop_reading()
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
+            self._thread.join()
+        os.close(self.master_fd)
+        if self._stdout is not None:
+            self._stdout.close()

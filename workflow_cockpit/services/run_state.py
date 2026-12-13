@@ -22,6 +22,7 @@ from typing import Any
 from .execution_tree import ExecutionTree, Resolution, UnsupportedExecution
 from .execution_tree import parse as parse_execution
 from .limits import MAX_STATE_BYTES
+from .workflow_origin import WorkflowOrigin
 
 _UNSET = object()
 
@@ -57,6 +58,9 @@ class RunStateData:
     execution: ExecutionTree | UnsupportedExecution | None = None
     #: True when ``state.json`` exceeds the shared bound and was not parsed.
     too_large: bool = False
+    installed_workflow_id: str | None = None
+    installed_registry_root: str | None = None
+    installed_origin_tracked: bool = False
 
     @property
     def active_node(self):
@@ -325,6 +329,7 @@ class RunStateReader:
         status = state.get("status")
         step_results = state.get("step_results")
         execution = self._parse_cached(state)
+        origin = WorkflowOrigin.from_state(state)
         return RunStateData(
             status=str(status) if isinstance(status, str) and status else "initializing",
             current_step_id=(
@@ -349,4 +354,7 @@ class RunStateReader:
             log_freshness=log_fresh,
             execution=execution,
             too_large=too_large,
+            installed_workflow_id=origin.installed_workflow_id,
+            installed_registry_root=origin.installed_registry_root,
+            installed_origin_tracked=origin.installed_origin_tracked,
         )

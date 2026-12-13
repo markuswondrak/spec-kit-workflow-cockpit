@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import codecs
+import io
 import re
 from collections import deque
+from collections.abc import Sequence
 
-_OSC = r"\x1b\][^\x07]*(?:\x07|\x1b\\)"
+_OSC = r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
 _CSI = r"\x1b\[[0-?]*[ -/]*[@-~]"
 _CHARSET = r"\x1b[()][0-9A-Za-z]"
 _FE_ESCAPE = r"\x1b[@-Z\\-_]"
 _ANSI_RE = re.compile(f"{_OSC}|{_CSI}|{_CHARSET}|{_FE_ESCAPE}")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+MAX_LINE_CHARS = 8192
+
+
+def clean_output(text: str) -> str:
+    text = _ANSI_RE.sub("", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _CONTROL_RE.sub("", text)
 
 
 class OutputNormalizer:
@@ -25,13 +34,15 @@ class OutputNormalizer:
         self.max_lines = max_lines
         self._lines: deque[str] = deque(maxlen=max_lines)
         self._partial = ""
-        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._decoder = io.IncrementalNewlineDecoder(
+            codecs.getincrementaldecoder("utf-8")("replace"), True
+        )
         self.truncated = False
         self._emitted = 0
 
     @property
     def partial(self) -> str:
-        return self._partial
+        return clean_output(self._partial)
 
     @property
     def emitted(self) -> int:
@@ -47,25 +58,29 @@ class OutputNormalizer:
             return []
         return list(self._lines)[-count:]
 
-    @staticmethod
-    def _clean(text: str) -> str:
-        text = _ANSI_RE.sub("", text)
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        return _CONTROL_RE.sub("", text)
-
     def feed(self, data: bytes | str) -> list[str]:
         """Feed a chunk; return the newly completed lines."""
-        text = self._decoder.decode(data) if isinstance(data, bytes) else data
-        text = self._clean(text)
-        self._partial += text
-        if "\n" not in self._partial:
-            return []
-        parts = self._partial.split("\n")
-        self._partial = parts.pop()
-        completed = [line for line in parts]
-        for line in completed:
+        text = data.replace("\r\n", "\n").replace("\r", "\n") if isinstance(data, str) else self._decoder.decode(data)
+        return self._feed_text(text)
+
+    def finish(self) -> list[str]:
+        completed = self._feed_text(self._decoder.decode(b"", final=True))
+        if self._partial:
+            completed.append(self.partial)
+            self.append_lines(completed[-1:])
+            self._partial = ""
+        return completed
+
+    def _feed_text(self, text: str) -> list[str]:
+        parts = (self._partial + text).split("\n")
+        self._partial = parts.pop()[-MAX_LINE_CHARS:]
+        completed = [clean_output(line)[-MAX_LINE_CHARS:] for line in parts]
+        self.append_lines(completed)
+        return completed
+
+    def append_lines(self, lines: Sequence[str]) -> None:
+        for line in lines:
             if len(self._lines) == self.max_lines:
                 self.truncated = True
             self._lines.append(line)
-        self._emitted += len(completed)
-        return completed
+        self._emitted += len(lines)

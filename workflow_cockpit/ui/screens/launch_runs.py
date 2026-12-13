@@ -243,13 +243,14 @@ class LaunchRunsMixin:
 
     def _begin_inspect(self, descriptor: RunDescriptor) -> None:
         self._pending_adopt = descriptor.run_id
+        note = descriptor.adoption_blocker or "Gate decisions and abort are disabled in view-only mode."
         self.app.push_screen(
             ConfirmScreen(
                 "Inspect this run (view only)?",
                 f"Cockpit will open run {descriptor.run_id} in read-only mode. "
                 "You can observe execution, Feature Files, and state without lifecycle ownership.",
                 confirm_label="Inspect run",
-                note="Gate decisions and abort are disabled in view-only mode.",
+                note=note,
             ),
             self._after_inspect_confirm,
         )

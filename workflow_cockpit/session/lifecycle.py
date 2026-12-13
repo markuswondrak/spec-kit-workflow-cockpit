@@ -8,24 +8,23 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import yaml
 
-from ..engine.supervisor import EngineSupervisor
+from ..engine.command_output import STREAM_TAIL_LINES
+from ..engine.normalizer import clean_output
+from ..engine.supervisor import EngineSupervisor, ProcessCondition
 from ..services.definition import (
     WorkflowDefinition,
     definition_signature,
     normalized_signature,
 )
+from ..services.launch_definition import MAX_LAUNCH_WORKFLOW_BYTES
 from ..services.run_state import RunStateData
 from ..services.snapshot import Outcome, OutcomeKind
 
 #: Characters kept from a failure detail before the render budget is at risk.
 FAILURE_DETAIL_LIMIT = 2000
-
-#: Lines kept from the live engine stream when no step output was captured.
-STREAM_TAIL_LINES = 20
 
 #: Label marking a failure detail that came from the live engine stream rather
 #: than captured step output.
@@ -50,9 +49,8 @@ def _bounded(text: str) -> str:
 
 
 def _stream_excerpt(stream_tail: Sequence[str]) -> str:
-    """Return a bounded suffix of already-normalised engine-stream lines."""
-    lines = list(stream_tail)[-STREAM_TAIL_LINES:]
-    return "\n".join(lines).strip()
+    """Return a bounded suffix of engine-stream lines."""
+    return _bounded(clean_output("\n".join(stream_tail[-STREAM_TAIL_LINES:])))
 
 
 def _failure_source(
@@ -80,7 +78,7 @@ def _failure_source(
                     return _bounded(value), ""
         excerpt = _stream_excerpt(stream_tail)
         if excerpt:
-            return _bounded(excerpt), STREAM_DETAIL_LABEL
+            return excerpt, STREAM_DETAIL_LABEL
         step_error = result.get("error")
         if isinstance(step_error, str) and step_error.strip():
             return _bounded(step_error), ""
@@ -132,7 +130,11 @@ def check_launch_contract(
     if not path.is_file():
         return None
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        with path.open("rb") as handle:
+            source = handle.read(MAX_LAUNCH_WORKFLOW_BYTES + 1)
+        if len(source) > MAX_LAUNCH_WORKFLOW_BYTES:
+            return None
+        data = yaml.safe_load(source.decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     if not isinstance(data, dict):
@@ -143,27 +145,30 @@ def check_launch_contract(
     return None
 
 
-def write_context_index(
-    writer: Any,
-    *,
-    run_id: str,
-    definition: WorkflowDefinition | None,
-    branch: str | None,
-    executable: Path,
-) -> tuple[str, str]:
-    """Write the stable context index; failure is reported, never fatal."""
-    if definition is None:
-        return "", ""
-    try:
-        result = writer.write(
-            run_id=run_id,
-            definition=definition,
-            branch=branch,
-            executable=executable,
-        )
-    except Exception as exc:  # noqa: BLE001 - context failure must not stop the run
-        return "", f"Context index unavailable: {exc}"
-    return result.relative, ""
+def resume_failure(condition: ProcessCondition, persisted: str) -> str:
+    if not condition.reaped or condition.command != "resume" or condition.exit_code in (None, 0):
+        return ""
+    command = "Structured resume" if persisted == "paused" else "Resume"
+    message = f"{command} exited with code {condition.exit_code}"
+    if persisted == "paused":
+        message += "; the persisted gate remains paused"
+    elif persisted == "failed":
+        message += "; the run remains failed"
+    detail = _bounded(condition.failure_detail) or _stream_excerpt(condition.stream_tail)
+    return f"{message}. {detail}" if detail else f"{message}."
+
+
+def visible_status(
+    condition: ProcessCondition, persisted: str, outcome: Outcome | None, *, abort_requested: bool
+) -> str:
+    if outcome is not None:
+        return outcome.kind.value
+    if abort_requested:
+        return "aborted" if condition.reaped else "aborting"
+    if condition.live and persisted in ("paused", "failed"):
+        # A resume has not replaced the state file from its previous attempt yet.
+        return "running"
+    return persisted
 
 
 def classify_outcome(
@@ -213,9 +218,11 @@ def classify_outcome(
         return None
     if not owned_process:
         return None
+    excerpt = _stream_excerpt(stream_tail) if state is None or persisted == "initializing" else ""
     return Outcome(
         kind=OutcomeKind.FAILURE,
-        detail="The engine process exited without a terminal run state.",
+        detail=excerpt or "The engine process exited without a terminal run state.",
+        detail_label=STREAM_DETAIL_LABEL if excerpt else "",
         step_id=state.current_step_id if state else None,
         engine_status=persisted,
     )

@@ -21,13 +21,14 @@ import yaml
 from packaging.version import Version
 
 from tests.support import REAL_SPECIFY, requires_real_specify
-from workflow_cockpit.bootstrap.compatibility import CompatibilityResult
+from workflow_cockpit.bootstrap.compatibility import Compatibility, CompatibilityResult
 from workflow_cockpit.cli import main
 from workflow_cockpit.host import protocol as p
 from workflow_cockpit.host.lifetime import HostLifetime
 from workflow_cockpit.host.operations import HostOperations
 from workflow_cockpit.host.server import HostServer
-from workflow_cockpit.session.cockpit_session import CockpitSession
+from workflow_cockpit.services.current_run_pointer import CurrentRunPointerReader
+from workflow_cockpit.session.cockpit_session import CockpitSession, SessionError
 from workflow_cockpit.session.dependencies import CockpitEnvironment
 
 
@@ -121,9 +122,73 @@ class RealEngineTests(unittest.TestCase):
     def _until_paused(self, session, timeout=30.0):
         return self._until(
             session,
-            lambda snapshot: snapshot.status == "paused" and not snapshot.process_live,
+            lambda snapshot: snapshot.status == "paused" and session._supervisor.condition().reaped,
             timeout,
         )
+
+    def _need_current_lifecycle_contract(self):
+        actual = Compatibility().resolve_and_check(REAL_SPECIFY)
+        if actual.version < Version("1.4.9.dev0"):
+            self.skipTest("requires the specify 1.4.9 lifecycle contract")
+        self.compatibility = actual
+
+    def test_pre_run_invalid_init_options_preserve_previous_run(self):
+        self._need_current_lifecycle_contract()
+        self._install([{"id": "hello", "type": "shell", "run": "echo hello"}])
+        first = self._session()
+        previous = first.start({"spec": "world"})
+        self.assertEqual(self._until_terminal(first).engine_status, "completed")
+        first.close()
+        pointer = CurrentRunPointerReader(self.root)
+        previous_bytes = (pointer.markdown_path.read_bytes(), pointer.json_path.read_bytes())
+
+        (self.root / ".specify" / "init-options.json").write_text("{", encoding="utf-8")
+        second = self._session()
+        started = second.start({"spec": "world"})
+        result = self._until_terminal(second)
+        self.assertFalse((second.runs_dir / started.run_id).exists())
+        self.assertIn("init-options.json", result.outcome.detail)
+        self.assertEqual(result.engine_status, "initializing")
+        self.assertEqual(pointer.read().run_id, previous.run_id)
+        self.assertEqual((pointer.markdown_path.read_bytes(), pointer.json_path.read_bytes()), previous_bytes)
+
+    def test_structured_resume_surfaces_real_json_and_stderr_errors(self):
+        self._need_current_lifecycle_contract()
+        self._install_gate()
+        first = self._session()
+        first.start({"spec": "world"})
+        paused = self._until_paused(first)
+        registry_path = self.root / ".specify" / "workflows" / "workflow-registry.json"
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        registry["workflows"]["demo"]["enabled"] = False
+        registry_path.write_text(json.dumps(registry), encoding="utf-8")
+        first.submit_decision("approve", paused.gate.token)
+        refused = self._until(first, lambda snapshot: "specify workflow enable demo" in snapshot.diagnostic)
+        self.assertIn("specify workflow enable demo", refused.diagnostic)
+        self.assertEqual(refused.engine_status, "paused")
+        first.close()
+
+        second = CockpitSession(CockpitEnvironment(self.root, self.compatibility))
+        self.session = second
+        with self.assertRaisesRegex(SessionError, "specify workflow enable demo"):
+            second.adopt(paused.run_id)
+        self.assertTrue(second.list_existing_runs()[0].viewable)
+        registry_path.unlink()  # A missing registry does not block the persisted installed run.
+        adopted = second.adopt(paused.run_id)
+        functions = self.root / ".specify" / "workflows" / "functions"
+        functions.write_text("not a directory", encoding="utf-8")
+        second.submit_decision("approve", adopted.gate.token)
+        refused = self._until(second, lambda snapshot: bool(snapshot.diagnostic))
+        self.assertIn("Function directory is not a directory", refused.diagnostic)
+        self.assertEqual(refused.engine_status, "paused")
+        second.close()
+
+        functions.unlink()
+        recovered = CockpitSession(CockpitEnvironment(self.root, self.compatibility))
+        self.session = recovered
+        adopted = recovered.adopt(paused.run_id)
+        recovered.submit_decision("approve", adopted.gate.token)
+        self.assertEqual(self._until_terminal(recovered).engine_status, "completed")
 
     def test_linear_shell_workflow_succeeds(self):
         self._install(

@@ -76,7 +76,6 @@ class FakeSupervisor:
         self.partial_line = ""
         self.output_emitted = len(self.output_lines)
         self.exit_code = exit_code
-        self.last_reaped_command: str | None = None
         self.abort_requested = False
         self.abort_calls = 0
         self.started_argv: list[str] | None = None
@@ -107,7 +106,6 @@ class FakeSupervisor:
             raise RuntimeError("This supervisor has already owned a run.")
         self.run_id = run_id
         self._live = False
-        self.last_reaped_command = None
         self._active_command = None
 
     def resume(self, run_id: str, argv, *, stdin=None, env=None) -> None:
@@ -121,7 +119,6 @@ class FakeSupervisor:
         if self.started_at is None:
             self.started_at = 0.0
         self._live = True
-        self.last_reaped_command = None
         self._active_command = "resume"
 
     def condition(self) -> ProcessCondition:
@@ -131,6 +128,8 @@ class FakeSupervisor:
             reaped=not self._live,
             aborting=self.abort_requested and not self._live,
             stdin_pty=self.stdin_policy is StdinPolicy.PTY,
+            command=self._active_command if not self._live else None,
+            stream_tail=tuple(self.output_lines) if not self._live else (),
         )
 
     def verify_live(self) -> bool:
@@ -163,7 +162,6 @@ class FakeSupervisor:
     def finish(self, exit_code: int = 0) -> None:
         self.exit_code = exit_code
         self._live = False
-        self.last_reaped_command = self._active_command
 
     def close(self) -> None:
         pass

@@ -18,7 +18,7 @@ from ..services.projection import GraphProjector
 from ..services.registry import WorkflowEntry
 from ..services.review import ReviewDocument, ReviewSnapshot
 from ..services.run_catalog import RunCatalog, RunDescriptor
-from ..services.run_claim import ClaimOutcome, RunClaimStore, current_claim
+from ..services.run_claim import RunClaimStore
 from ..services.run_state import RunStateReader
 from ..services.run_store import RunStore
 from ..services.snapshot import RunSnapshot
@@ -28,14 +28,10 @@ from .composition import CompositionContext
 from .dependencies import CockpitEnvironment, CockpitServices, EngineRuntime
 from .gate_decision import GateDecisionCoordinator, GateDecisionError, validate_shape
 from .identity import generate_run_id, owner_id
-from .lifecycle import (
-    STREAM_TAIL_LINES,
-    check_launch_contract,
-    classify_outcome,
-    write_context_index,
-)
+from .lifecycle import check_launch_contract, classify_outcome, resume_failure, visible_status
 from .lifecycle import combine as _combine
 from .resume import ResumeCoordinator, ResumeDecision, ResumeError
+from .run_publication import RunPublication
 
 #: Bounded post-write verification watch (about 40 ticks at the 250 ms cadence).
 SUBMISSION_WATCH_SECONDS = 10.0
@@ -66,15 +62,13 @@ class CockpitSession:
         self.resolver = services.resolver
         self.git = services.git
         self.review_source = services.review_source
-        self._context_writer = services.context_writer
         self._supervisor = engine.supervisor
         self._clock = engine.clock
-        self._context_path = ""
-        self._context_error = ""
         self._owner_id = owner_id()
         self._claims = RunClaimStore(self.project_root)
-        self._claim_settled = False
-        self._claim_error = ""
+        self._publication = RunPublication(
+            self.runs_dir, services.context_writer, self._claims, self._owner_id, environment.executable
+        )
         self._catalog = RunCatalog(self.project_root, owner_id=self._owner_id, claim_store=self._claims)
         self._adopter = RunAdopter(self.project_root, catalog=self._catalog, claims=self._claims)
         self._run_store = RunStore(self.project_root, owner_id=self._owner_id, claims=self._claims)
@@ -99,7 +93,6 @@ class CockpitSession:
         self._review: ReviewSnapshot | None = None
         self._review_lock = threading.Lock()
         self._reviewing = False
-        self._diagnostic = ""
         self._watch_seconds = SUBMISSION_WATCH_SECONDS
         self._coordinator: GateDecisionCoordinator | None = None
         self._resume: ResumeCoordinator | None = None
@@ -137,12 +130,12 @@ class CockpitSession:
     @property
     def context_path(self) -> str:
         """Project-relative path of the stable context index, if written."""
-        return self._context_path
+        return self._publication.context[0]
 
     @property
     def context_error(self) -> str:
         """Reported context-index generation failure; never interrupts the run."""
-        return self._context_error
+        return self._publication.context[1]
 
     def list_workflows(self) -> tuple[WorkflowEntry, ...]:
         return self.registry.list_runnable()
@@ -217,9 +210,9 @@ class CockpitSession:
             self._claims.release(run_id, self._owner_id)
             raise SessionError(str(exc)) from exc
         self._reader = RunStateReader(self.project_root, run_id)
-        self._write_context_index(run_id)
-        self._started = True
+        self._publication.publish(run_id, binding.definition, self._branches.value)
         self._adopted = True
+        self._started = True
         return self.snapshot()
 
     def inspect(self, run_id: str) -> RunSnapshot:
@@ -243,7 +236,7 @@ class CockpitSession:
         result = self._run_store.delete(run_id, protected_run_id=protected)
         if not result.deleted:
             raise SessionError(result.reason)
-        self._context_writer.clear_if_current(run_id)
+        self.services.context_writer.clear_if_current(run_id)
 
     def validate(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
         if self._definition is None:
@@ -270,47 +263,8 @@ class CockpitSession:
         )
         self._supervisor.start(run_id, argv, stdin=self._stdin_policy)
         self._reader = RunStateReader(self.project_root, run_id)
-        self._write_context_index(run_id)
         self._started = True
         return self.snapshot()
-
-    def _write_context_index(self, run_id: str) -> None:
-        """Write the stable context index; failure is reported, never fatal."""
-        self._context_path, self._context_error = write_context_index(
-            self._context_writer,
-            run_id=run_id,
-            definition=self._definition,
-            branch=self._branches.value,
-            executable=self.compatibility.executable,
-        )
-
-    def _ensure_started_claim(self) -> None:
-        """Claim ownership of a started run once the engine has created its directory.
-
-        ``EngineSupervisor.start`` deliberately refuses an existing run directory, and
-        the engine creates it after spawn, so the claim cannot be written synchronously
-        in ``start``. It is acquired on the first poll that observes the directory; a
-        write failure is reported and retried, and never interrupts the run. Adoption
-        acquires its claim in ``RunAdopter``; read-only inspection never claims.
-        """
-        if self._claim_settled or not self._started or self._adopted or self._read_only:
-            return
-        run_id = self._supervisor.run_id
-        if run_id is None or not (self.runs_dir / run_id).is_dir():
-            return
-        claim = current_claim(run_id, self._owner_id, branch=self._branches.value)
-        try:
-            outcome = self._claims.acquire(run_id, claim)
-        except Exception as exc:  # noqa: BLE001 - a claim failure must not stop the run
-            self._claim_error = f"Ownership claim unavailable: {exc}"
-            self._claim_settled = True
-            return
-        if outcome is ClaimOutcome.ACQUIRED:
-            self._claim_settled = True
-        elif outcome is ClaimOutcome.HELD_BY_LIVE_FOREIGN:
-            self._claim_settled = True
-            self._claim_error = "Another live Cockpit owns this run."
-        # FAILED: keep the run going and retry on the next poll.
 
     @property
     def last_abort_result(self):
@@ -331,9 +285,6 @@ class CockpitSession:
         with self._lock:
             self._last_abort_result = result
         return self.snapshot()
-
-    def _gate_attempt(self, state) -> int:
-        return self._composition.gate_attempt(state, self.run_id)
 
     def submit_decision(self, choice: str, token: str | None) -> RunSnapshot:
         """Submit one confirmed declared gate choice through the coordinator.
@@ -357,12 +308,11 @@ class CockpitSession:
                 state=state,
                 run_id=self.run_id,
                 condition=condition,
-                gate_attempt=self._gate_attempt(state),
+                gate_attempt=self._composition.gate_attempt(state, self.run_id),
             )
         except GateDecisionError as exc:
             raise SessionError(str(exc)) from exc
         with self._lock:
-            self._diagnostic = ""
             self._ended_at = None
         return self.snapshot()
 
@@ -395,7 +345,6 @@ class CockpitSession:
         except ResumeError as exc:
             raise SessionError(str(exc)) from exc
         with self._lock:
-            self._diagnostic = ""
             self._ended_at = None
         return self.snapshot()
 
@@ -442,11 +391,13 @@ class CockpitSession:
 
     def snapshot(self) -> RunSnapshot:
         run_id = self.run_id or ""
-        self._ensure_started_claim()
-        if self._started and not self._read_only and self._contract_error is None and self._definition and run_id:
-            reason = check_launch_contract(self._definition, self.runs_dir / run_id, self._supervisor)
-            if reason is not None:
-                self._contract_error = reason
+        if self._started and not self._read_only and self._definition and run_id:
+            if not self._adopted:
+                self._publication.observe_start(run_id, self._definition, self._branches.value)
+            if self._contract_error is None:
+                reason = check_launch_contract(self._definition, self.runs_dir / run_id, self._supervisor)
+                if reason is not None:
+                    self._contract_error = reason
         condition = self._supervisor.condition()
         with self._lock:
             if condition.reaped and self._ended_at is None:
@@ -466,7 +417,7 @@ class CockpitSession:
             state=state,
             owned_process=self._supervisor.started_at is not None,
             read_only=self._read_only,
-            stream_tail=tuple(self._supervisor.output_lines[-STREAM_TAIL_LINES:]),
+            stream_tail=condition.stream_tail,
         )
         timings: dict = {}
         aggregator_diag = ""
@@ -475,49 +426,14 @@ class CockpitSession:
             aggregator_diag = self._composition.diagnostic()
 
         with self._lock:
-            if self._supervisor.abort_requested:
-                status = "aborting" if not condition.reaped else "aborted"
-            elif condition.live and persisted in ("paused", "failed"):
-                # A resume has started but the engine has not replaced the
-                # previous paused or failed state file yet.
-                status = "running"
-            else:
-                status = persisted
-            if outcome is not None:
-                status = outcome.kind.value
-
-            if (
-                condition.reaped
-                and self._supervisor.last_reaped_command == "resume"
-                and condition.exit_code not in (None, 0)
-                and persisted == "paused"
-            ):
-                self._diagnostic = (
-                    f"Structured resume exited with code {condition.exit_code}; "
-                    "the persisted gate remains paused."
-                )
-            elif (
-                condition.reaped
-                and self._supervisor.last_reaped_command == "resume"
-                and condition.exit_code not in (None, 0)
-                and persisted == "failed"
-            ):
-                self._diagnostic = (
-                    f"Resume exited with code {condition.exit_code}; the run remains failed."
-                )
-            elif persisted not in ("paused", "failed"):
-                self._diagnostic = ""
-
+            status = visible_status(condition, persisted, outcome, abort_requested=self._supervisor.abort_requested)
             branch_error = self._branches.error
-            stale = bool(state.stale) if state else False
-            if branch_error:
-                stale = True
             diagnostic = _combine(
                 state.diagnostic if state else "",
                 aggregator_diag,
-                self._diagnostic,
+                resume_failure(condition, persisted),
                 branch_error,
-                self._claim_error,
+                self._publication.claim_error,
             )
 
             elapsed = 0.0
@@ -527,27 +443,17 @@ class CockpitSession:
 
             definition = self._definition
             graph = self._composition.graph_for(state)
-            workflow_name = definition.name if definition else ""
-            inputs_tuple = tuple(state.inputs.items()) if state else ()
             gate = None
             if self._coordinator is not None:
-                gate_attempt = 0
-                if state is not None:
-                    gate_attempt = self._gate_attempt(state)
                 gate = self._coordinator.project(
                     state=state,
                     run_id=run_id,
                     condition=condition,
-                    gate_attempt=gate_attempt,
+                    gate_attempt=self._composition.gate_attempt(state, run_id) if state is not None else 0,
                 )
-            resume = None
-            if self._resume is not None:
-                resume = self._resume.project(
-                    state=state,
-                    run_id=run_id,
-                    condition=condition,
-                )
-            self._resume_decision = resume
+            self._resume_decision = self._resume.project(state=state, run_id=run_id, condition=condition) if (
+                self._resume is not None
+            ) else None
             lifecycle_status = "paused" if gate is not None and outcome is None else status
             projection = (
                 self._projector.project(
@@ -556,10 +462,11 @@ class CockpitSession:
                 if graph
                 else None
             )
+            context_path, context_error = self._publication.context
             return RunSnapshot(
                 run_id=run_id,
                 workflow_id=definition.id if definition else "",
-                workflow_name=workflow_name,
+                workflow_name=definition.name if definition else "",
                 status=status,
                 current_step_id=state.current_step_id if state else None,
                 branch=self._branches.value,
@@ -571,17 +478,17 @@ class CockpitSession:
                 engine_status=persisted,
                 engine_error=state.error if state else None,
                 outcome=outcome,
-                inputs=inputs_tuple,
+                inputs=tuple(state.inputs.items()) if state else (),
                 graph_projection=projection,
                 gate=gate,
                 review=self._review,
                 reviewing=self._reviewing,
                 adopted=self._adopted,
                 read_only=self._read_only,
-                stale=stale,
+                stale=bool(branch_error or (state and state.stale)),
                 diagnostic=diagnostic,
-                context_path=self._context_path,
-                context_error=self._context_error,
+                context_path=context_path,
+                context_error=context_error,
             )
 
     def close(self) -> None:
@@ -589,4 +496,4 @@ class CockpitSession:
         if self.run_id and not self._read_only:
             # Any run this session owns releases its claim on a clean close; a
             # crash leaves the claim for liveness-based recovery (FR-013).
-            self._claims.release(self.run_id, self._owner_id)
+            self._publication.release(self.run_id)

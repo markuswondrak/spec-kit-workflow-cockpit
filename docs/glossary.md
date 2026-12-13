@@ -15,7 +15,7 @@ is used differently in code, the code wins for behavior; this file wins for inte
 | **Run** | One execution of one workflow in one project/worktree, identified by a run ID. | A Cockpit session, which owns exactly one run. |
 | **Cockpit session** | One `workflow-cockpit` process bound to one run. | Run history in `.specify/workflows/runs/`. |
 | **Run descriptor** | The bounded, read-only summary of a discovered run: run ID, workflow, persisted status, step, age, and usability. | Persisted `state.json`, which is the source it reads. |
-| **Adoptable run** | A discovered run whose persisted status is `paused` or `failed`, with a launch copy and no conflicting live owner. | Every discovered paused or failed run; one with a live foreign owner is not adoptable. |
+| **Adoptable run** | A discovered run whose persisted status is `paused` or `failed`, with a usable launch copy, no conflicting live owner, and no workflow-owner resume refusal. | Every discovered paused or failed run; one with a live foreign owner or a disabled workflow is not adoptable. |
 | **Viewable run** | A discovered run with readable `state.json` and a launch-copy definition, eligible for view-only inspection. | An adoptable run, which must additionally be `paused` or `failed` and claimable. |
 | **Ownership claim** | The durable `.cockpit-owner.json` record naming the single Cockpit owner of a run, with liveness evidence; held for every run Cockpit starts or adopts. | The engine process group, which only the supervisor signals. |
 | **Adoption** | Binding a session and supervisor to an existing paused or failed run without spawning the engine. | A new Start, which allocates a fresh run ID. |
