@@ -14,7 +14,7 @@ from ...services.review import ReviewDocument
 from ...services.snapshot import OutcomeKind, RunSnapshot
 from ..editor import default_editor_launcher, editor_environment
 from ..palette import palette
-from ..view_model import default_focus_mode, format_elapsed, gate_decision, resume_decision
+from ..view_model import OutputCursor, default_focus_mode, format_elapsed, gate_decision, resume_decision
 from ..widgets import (
     TRUNCATION_MARKER,
     CommandRail,
@@ -64,7 +64,7 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         self._init_run_poll(session)
         self._editor_launcher = editor_launcher or default_editor_launcher
         self._editor_env = editor_env or editor_environment
-        self._written = 0
+        self._output_cursor = OutputCursor(EngineOutput.MAX_COPY_LINES)
         self._output_expanded = False
         self._held_mode: str | None = None
         self._focus_mode: str | None = None
@@ -144,16 +144,9 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         self._update_focus(snapshot)
 
     def _update_output(self, snapshot) -> None:
-        output = self.query_one(EngineOutput)
-        emitted = snapshot.output_emitted
-        delta = emitted - self._written
-        if delta <= 0:
-            return
-        if delta > len(snapshot.output_tail):
-            output.append_lines([TRUNCATION_MARKER, *snapshot.output_tail], reset=True)
-        else:
-            output.append_lines(list(snapshot.output_tail)[-delta:])
-        self._written = emitted
+        update = self._output_cursor.advance(snapshot, TRUNCATION_MARKER)
+        if update is not None:
+            self.query_one(EngineOutput).append_lines(list(update.lines), reset=update.reset)
 
     def _update_focus(self, snapshot) -> None:
         definition = getattr(self.session, "definition", None)

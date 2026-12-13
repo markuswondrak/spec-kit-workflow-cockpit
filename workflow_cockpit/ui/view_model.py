@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..services.graph import resolve_declared_id
 from ..services.projection import GraphProjection, NodeState
-from ..services.snapshot import GateState, RunSnapshot
+from ..services.snapshot import GateState, OutcomeKind, RunSnapshot
 from ..session.resume import ResumeDecision
 
 STATUS_GRAMMAR: dict[str, tuple[str, str]] = {
@@ -71,6 +71,104 @@ def default_focus_mode(snapshot: RunSnapshot) -> str:
     if snapshot.gate is not None:
         return "gate"
     return "output"
+
+
+@dataclass(frozen=True)
+class OutputUpdate:
+    """One change to apply to the engine output panel."""
+
+    lines: tuple[str, ...]
+    reset: bool = False
+
+
+class OutputCursor:
+    """Track what the output panel shows and when a new phase starts.
+
+    Output is appended incrementally from the supervisor's monotonic
+    ``output_emitted`` counter. When the run leaves a gate for another step the
+    panel restarts, so only the new phase is shown. The decision is driven by
+    the snapshot's gate and outcome, never by log text. The watermark taken
+    while the gate is still decidable keeps the first lines of the resumed
+    engine process, which can arrive before ``state.json`` advances.
+    """
+
+    def __init__(self, max_lines: int = 2000) -> None:
+        #: Retained-line bound of the output panel; a marker plus the tail must fit.
+        self._max_lines = max_lines
+        self._written = 0
+        self._gate_key: tuple | None = None
+        self._gate_emitted = 0
+        self._gate_frozen = False
+
+    @staticmethod
+    def _key(snapshot: RunSnapshot) -> tuple | None:
+        gate = snapshot.gate
+        if gate is None or snapshot.terminal:
+            return None
+        return (gate.scope_path, gate.runtime_step_id)
+
+    def _keeps_output(self, snapshot: RunSnapshot, emitted: int) -> bool:
+        """True when leaving the gate must not clear the panel (abort or silent failure)."""
+        outcome = snapshot.outcome
+        if snapshot.stale or snapshot.status in ("aborting", "aborted"):
+            return True
+        if snapshot.engine_status == "aborted":
+            return True
+        if outcome is None:
+            return False
+        if outcome.kind is OutcomeKind.ABORT or outcome.engine_status == "aborted":
+            return True
+        # A failure with nothing new to show keeps the evidence already on screen.
+        return outcome.kind is OutcomeKind.FAILURE and emitted <= self._gate_emitted
+
+    def advance(self, snapshot: RunSnapshot, truncation_marker: str) -> OutputUpdate | None:
+        emitted = snapshot.output_emitted
+        key = self._key(snapshot)
+        leaving = (
+            self._gate_key is not None
+            and key != self._gate_key
+            and not self._keeps_output(snapshot, emitted)
+        )
+        update: OutputUpdate | None
+        if leaving:
+            update = self._windowed(snapshot, emitted - self._gate_emitted, truncation_marker, reset=True)
+            self._written = emitted
+        else:
+            update = self._windowed(snapshot, emitted - self._written, truncation_marker, reset=False)
+            if update is not None:
+                self._written = emitted
+        self._track_gate(snapshot, key, emitted)
+        return update
+
+    def _track_gate(self, snapshot: RunSnapshot, key: tuple | None, emitted: int) -> None:
+        if key is None:
+            self._gate_key = None
+            self._gate_frozen = False
+            return
+        state = snapshot.gate.state
+        submitted = state in (GateState.SUBMITTED, GateState.UNVERIFIED)
+        if key != self._gate_key:
+            self._gate_key = key
+            self._gate_emitted = emitted
+            self._gate_frozen = submitted
+        elif submitted:
+            # Once a choice is submitted, later lines may belong to the next phase.
+            self._gate_frozen = True
+        elif state is GateState.READY or not self._gate_frozen:
+            self._gate_emitted = emitted
+            self._gate_frozen = False
+
+    def _windowed(
+        self, snapshot: RunSnapshot, delta: int, truncation_marker: str, *, reset: bool
+    ) -> OutputUpdate | None:
+        tail = tuple(snapshot.output_tail)
+        if delta <= 0:
+            return OutputUpdate((), True) if reset else None
+        if delta > len(tail):
+            # Leave room for the marker so the bounded panel never evicts it.
+            kept = tail[-(self._max_lines - 1):] if len(tail) >= self._max_lines else tail
+            return OutputUpdate((truncation_marker, *kept), True)
+        return OutputUpdate(tail[-delta:], reset)
 
 
 GATE_BUTTON_LIMIT = 3
