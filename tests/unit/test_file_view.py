@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from dataclasses import replace
@@ -12,6 +13,7 @@ from tests.composition_support import write_project
 from tests.fixtures import composition as fx
 from tests.fixtures import run_trees as rt
 from tests.support import FakeGit, FakeReviewService, FakeSupervisor, compatibility_result
+from workflow_cockpit.services.feature_review import SPECIFY_FEATURE_DIRECTORY_ENV
 from workflow_cockpit.services.file_view import (
     SCHEMA_VERSION,
     FileViewError,
@@ -186,6 +188,85 @@ class FileViewTests(unittest.TestCase):
         before = rt.run_tree_hash(self.root)
         self.build(file_path="specs/demo/spec.md")
         self.assertEqual(before, rt.run_tree_hash(self.root))
+
+    def test_env_feature_directory_precedence_and_no_persist(self):
+        rt.live_flat(self.root)
+        override = self.root / "specs" / "override"
+        override.mkdir(parents=True)
+        (override / "spec.md").write_text("# Override\n", encoding="utf-8")
+        with mock.patch.dict(
+            os.environ,
+            {
+                SPECIFY_FEATURE_DIRECTORY_ENV: "specs/override",
+                "SPECIFY_FEATURE_NO_PERSIST": "1",
+            },
+            clear=False,
+        ):
+            envelope = self.build(file_path="specs/override/spec.md")
+        self.assertEqual(
+            [entry["path"] for entry in envelope["feature_files"]["entries"]],
+            ["specs/override/spec.md"],
+        )
+        self.assertEqual(envelope["file"]["path"], "specs/override/spec.md")
+        self.assertEqual(envelope["file"]["content"], "# Override\n")
+
+    def test_in_repo_absolute_file_path_normalizes_to_relative(self):
+        rt.live_flat(self.root)
+        rt.write_feature_directory(self.root)
+        abs_spec = str((self.root / "specs" / "demo" / "spec.md").resolve())
+        envelope = self.build(file_path=abs_spec)
+        self.assertEqual(envelope["file"]["path"], "specs/demo/spec.md")
+        self.assertEqual(envelope["file"]["content"], "# Spec\n")
+
+    def test_external_feature_directory_lists_and_reads_files(self):
+        rt.live_flat(self.root)
+        with tempfile.TemporaryDirectory() as external_tmp:
+            external_dir = Path(external_tmp).resolve() / "ext-feature"
+            external_dir.mkdir()
+            spec = external_dir / "spec.md"
+            spec.write_text("# External Spec\n", encoding="utf-8")
+            with mock.patch.dict(
+                os.environ,
+                {SPECIFY_FEATURE_DIRECTORY_ENV: str(external_dir)},
+                clear=False,
+            ):
+                envelope = self.build(file_path=spec.as_posix())
+                self.assertEqual(
+                    envelope["feature_files"]["entries"],
+                    [
+                        {
+                            "path": spec.as_posix(),
+                            "display": "spec.md",
+                            "size": None,
+                            "truncated": False,
+                        }
+                    ],
+                )
+                self.assertEqual(envelope["file"]["path"], spec.as_posix())
+                self.assertEqual(envelope["file"]["content"], "# External Spec\n")
+                with self.assertRaises(FileViewError):
+                    self.build(file_path="/etc/passwd")
+
+    def test_invalid_env_feature_directory_refuses_file_without_fallback(self):
+        rt.live_flat(self.root)
+        rt.write_feature_directory(self.root)
+        with mock.patch.dict(
+            os.environ,
+            {SPECIFY_FEATURE_DIRECTORY_ENV: "specs/missing"},
+            clear=False,
+        ):
+            with self.assertRaises(FileViewError):
+                self.build(file_path="specs/demo/spec.md")
+
+    def test_symlink_escape_is_refused(self):
+        rt.live_flat(self.root)
+        rt.write_feature_directory(self.root)
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            secret = Path(outside_tmp) / "secret.txt"
+            secret.write_text("secret\n", encoding="utf-8")
+            (self.root / "specs" / "demo" / "escape.txt").symlink_to(secret)
+            with self.assertRaises(FileViewError):
+                self.build(file_path="specs/demo/escape.txt")
 
 
 if __name__ == "__main__":

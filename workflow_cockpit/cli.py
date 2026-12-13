@@ -68,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     context.add_argument(
         "--file",
-        metavar="RELATIVE_PATH",
+        metavar="PATH",
         help="Also read one Feature File, bounded to the UI's preview limit.",
     )
     subcommands.add_parser("install", help="Install/update the frontend artifacts.")

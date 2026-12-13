@@ -1,13 +1,16 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from workflow_cockpit.services.feature_review import (
     DEFAULT_PREVIEW_BYTES,
+    SPECIFY_FEATURE_DIRECTORY_ENV,
     FeatureReviewService,
     is_markdown_path,
     resolve_feature_directory,
+    resolve_feature_directory_info,
 )
 
 
@@ -28,16 +31,99 @@ class FeatureDirectoryTests(unittest.TestCase):
 
     def test_declared_directory_is_returned(self):
         self._declare("specs/demo")
-        self.assertEqual(resolve_feature_directory(self.root), "specs/demo")
+        self.assertEqual(resolve_feature_directory(self.root, env={}), "specs/demo")
 
     def test_missing_or_invalid_declarations_yield_none(self):
-        self.assertIsNone(resolve_feature_directory(self.root))
-        self._declare("../outside")
-        self.assertIsNone(resolve_feature_directory(self.root))
-        self._declare("/etc")
-        self.assertIsNone(resolve_feature_directory(self.root))
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
+        self._declare("../nonexistent-outside")
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
+        self._declare(str(self.root / "does-not-exist-anywhere"))
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
+        regular_file = self.root / "specs" / "file.txt"
+        regular_file.write_text("not a dir\n", encoding="utf-8")
+        self._declare("specs/file.txt")
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
+        self._declare("specs/demo\x00evil")
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
         self._declare("specs/missing")
-        self.assertIsNone(resolve_feature_directory(self.root))
+        self.assertIsNone(resolve_feature_directory(self.root, env={}))
+
+    def test_env_var_takes_precedence_over_feature_json(self):
+        self._declare("specs/demo")
+        override = self.root / "specs" / "override"
+        override.mkdir(parents=True)
+        info = resolve_feature_directory_info(
+            self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: "specs/override"}
+        )
+        self.assertIsNotNone(info)
+        self.assertEqual(info.canonical, "specs/override")
+        self.assertFalse(info.is_external)
+        self.assertEqual(info.source, SPECIFY_FEATURE_DIRECTORY_ENV)
+
+    def test_blank_env_var_falls_back_to_feature_json(self):
+        self._declare("specs/demo")
+        for value in ("", "   "):
+            with self.subTest(value=value):
+                info = resolve_feature_directory_info(
+                    self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: value}
+                )
+                self.assertIsNotNone(info)
+                self.assertEqual(info.canonical, "specs/demo")
+                self.assertEqual(info.source, ".specify/feature.json")
+
+    def test_invalid_env_var_does_not_fall_back_to_feature_json(self):
+        self._declare("specs/demo")
+        self.assertIsNone(
+            resolve_feature_directory_info(
+                self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: "specs/missing"}
+            )
+        )
+        self.assertIsNone(
+            resolve_feature_directory_info(
+                self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: "specs/demo\x00bad"}
+            )
+        )
+
+    def test_no_persist_mode_uses_env_without_feature_json(self):
+        info = resolve_feature_directory_info(
+            self.root,
+            env={
+                SPECIFY_FEATURE_DIRECTORY_ENV: "specs/demo",
+                "SPECIFY_FEATURE_NO_PERSIST": "1",
+            },
+        )
+        self.assertIsNotNone(info)
+        self.assertEqual(info.canonical, "specs/demo")
+        self.assertFalse(info.is_external)
+
+    def test_in_repo_absolute_path_normalizes_to_project_relative(self):
+        absolute_in_repo = (self.root / "specs" / "demo").resolve()
+        self._declare(str(absolute_in_repo))
+        info = resolve_feature_directory_info(self.root, env={})
+        self.assertIsNotNone(info)
+        self.assertEqual(info.canonical, "specs/demo")
+        self.assertFalse(info.is_external)
+
+    def test_external_relative_and_absolute_feature_directories(self):
+        with tempfile.TemporaryDirectory() as external_tmp:
+            external_dir = Path(external_tmp).resolve() / "shared-feature"
+            external_dir.mkdir()
+
+            # Absolute external path
+            info_abs = resolve_feature_directory_info(
+                self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: str(external_dir)}
+            )
+            self.assertIsNotNone(info_abs)
+            self.assertEqual(info_abs.canonical, external_dir.as_posix())
+            self.assertTrue(info_abs.is_external)
+
+            # Relative external path (e.g. ../shared-feature)
+            rel_external = os.path.relpath(external_dir, self.root.resolve())
+            self._declare(rel_external)
+            info_rel = resolve_feature_directory_info(self.root, env={})
+            self.assertIsNotNone(info_rel)
+            self.assertEqual(info_rel.canonical, external_dir.as_posix())
+            self.assertTrue(info_rel.is_external)
 
 
 class FeatureReviewTests(unittest.TestCase):
@@ -50,7 +136,7 @@ class FeatureReviewTests(unittest.TestCase):
         (self.root / ".specify" / "feature.json").write_text(
             json.dumps({"feature_directory": "specs/demo"}), encoding="utf-8"
         )
-        self.service = FeatureReviewService(self.root)
+        self.service = FeatureReviewService(self.root, env={})
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -155,8 +241,77 @@ class FeatureReviewTests(unittest.TestCase):
 
     def test_path_traversal_is_rejected(self):
         self.assertIsNone(self.service.resolve_path("../outside.txt"))
+        self.assertIsNone(self.service.resolve_path("specs/demo/../../outside.txt"))
         self.assertIsNone(self.service.resolve_path("/etc/passwd"))
+        self.assertIsNone(self.service.resolve_path(".specify/feature.json"))
         self.assertIsNotNone(self.service.resolve_path("specs/demo/spec.md"))
+
+    def test_in_repo_absolute_path_document_normalizes_to_relative(self):
+        spec = self.feature / "spec.md"
+        spec.write_text("hello\n", encoding="utf-8")
+        document = self.service.document(str(spec.resolve()))
+        self.assertEqual(document.error, "")
+        self.assertEqual(document.path, "specs/demo/spec.md")
+        self.assertEqual(document.display, "spec.md")
+        self.assertEqual(document.text, "hello\n")
+
+    def test_invalid_env_var_reports_error_without_fallback(self):
+        service = FeatureReviewService(
+            self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: "specs/missing"}
+        )
+        snapshot = service.refresh()
+        self.assertEqual(snapshot.status, "error")
+        self.assertIn(SPECIFY_FEATURE_DIRECTORY_ENV, snapshot.error)
+        self.assertIsNone(service.resolve_path("specs/demo/spec.md"))
+
+    def test_external_feature_directory_lists_and_reads_files(self):
+        with tempfile.TemporaryDirectory() as external_tmp:
+            external_dir = Path(external_tmp).resolve() / "ext-feature"
+            (external_dir / "nested").mkdir(parents=True)
+            (external_dir / "spec.md").write_text("# External\n", encoding="utf-8")
+            (external_dir / "nested" / "plan.md").write_text("plan\n", encoding="utf-8")
+
+            service = FeatureReviewService(
+                self.root, env={SPECIFY_FEATURE_DIRECTORY_ENV: str(external_dir)}
+            )
+            snapshot = service.refresh()
+            self.assertEqual(snapshot.status, "ready")
+            self.assertEqual(snapshot.feature_dir, external_dir.as_posix())
+            self.assertEqual(
+                [item.path for item in snapshot.files],
+                [
+                    (external_dir / "nested" / "plan.md").as_posix(),
+                    (external_dir / "spec.md").as_posix(),
+                ],
+            )
+            self.assertEqual(
+                [item.label for item in snapshot.files],
+                ["nested/plan.md", "spec.md"],
+            )
+
+            doc = service.document((external_dir / "spec.md").as_posix())
+            self.assertEqual(doc.error, "")
+            self.assertEqual(doc.path, (external_dir / "spec.md").as_posix())
+            self.assertEqual(doc.display, "spec.md")
+            self.assertEqual(doc.text, "# External\n")
+
+            # Confinement: in-repo files outside the external feature dir are rejected.
+            self.assertIsNone(service.resolve_path("specs/demo/spec.md"))
+            self.assertIsNone(service.resolve_path(f"{external_dir}/../outside.md"))
+
+    def test_symlink_escape_is_blocked_in_refresh_and_resolve(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            secret = Path(outside_tmp) / "secret.txt"
+            secret.write_text("top secret\n", encoding="utf-8")
+            link = self.feature / "escape.txt"
+            link.symlink_to(secret)
+            (self.feature / "spec.md").write_text("ok\n", encoding="utf-8")
+
+            snapshot = self.service.refresh()
+            self.assertEqual([item.path for item in snapshot.files], ["specs/demo/spec.md"])
+            self.assertIsNone(self.service.resolve_path("specs/demo/escape.txt"))
+            doc = self.service.document("specs/demo/escape.txt")
+            self.assertTrue(doc.error)
 
 
 if __name__ == "__main__":

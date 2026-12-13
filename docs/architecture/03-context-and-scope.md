@@ -57,11 +57,12 @@ changes only through `specify workflow resume`. The headless host adds one artif
 - **Launch:** `workflow-cockpit [--project PATH]`; discovers the nearest Spec Kit project root. The
   default surface is the Textual cockpit; `context`, `install`, and `serve` are subcommands of the
   same entry point, sharing `--project`/`--specify`.
-- **Read command:** `workflow-cockpit context --json [--file RELATIVE_PATH]` prints exactly one
+- **Read command:** `workflow-cockpit context --json [--file PATH]` prints exactly one
   versioned JSON envelope (the file view) on stdout and nothing else; diagnostics go to stderr. It
   exits 0 whenever an envelope is produced — including no run and any source condition — and 2 only
-  for no discoverable project or invalid arguments (a `--file` outside the Feature Files index or
-  escaping the project). It is read-only: no writes, no claim, no signals.
+  for no discoverable project or invalid arguments (a `--file` outside the declared Feature Files
+  index or escaping the resolved declared feature directory). It is read-only: no writes, no claim,
+  no signals.
 - **Install command:** `workflow-cockpit install` installs every artifact registered for the
   project's integration and prints one `<outcome> <relative-path> [reason]` line per artifact. It
   exits 0 even when an individual artifact fails, and 2 only when no project is found. The TUI
@@ -105,6 +106,14 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   publication until the directory exists and it holds the claim, so an early rejection leaves the
   prior pointer pair untouched. With no readable state it reports a bounded, normalized excerpt
   from the exited process as a diagnostic, not as run state.
+- **Feature directory.** When `SPECIFY_FEATURE_DIRECTORY` is set and non-empty, it takes
+  precedence over `.specify/feature.json` with no silent fallback if missing or invalid (including
+  when `SPECIFY_FEATURE_NO_PERSIST` suppresses `.specify/feature.json`). Relative paths resolve
+  against the project root and absolute paths resolve directly; directories inside the project root
+  normalize to project-relative POSIX paths while declared external directories normalize to
+  canonical absolute POSIX paths. Directory scans, TUI reads, `$EDITOR` opens, and
+  `context --json --file` are strictly confined to the resolved declared feature directory
+  (blocking `..` traversal and symlink escapes).
 - **Workflow origin.** Optional `state.json` fields `installed_workflow_id`,
   `installed_registry_root`, and `installed_origin_tracked` identify the registry that gates
   resume. An installed ID uses the current project unless a cross-project root is recorded; that

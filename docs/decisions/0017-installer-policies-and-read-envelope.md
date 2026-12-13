@@ -54,9 +54,13 @@ object describing the current run the way the UI shows it — pointer state, run
 current step (composed-aware per ADR-0015), the open gate with exactly its declared options and a
 null token, the graph projection the UI renders, a bounded Feature Files index, per-source
 conditions, and an optional bounded single-file read. It composes the existing readers, never
-writes, never takes or releases the claim, and never signals. `schema_version` starts at 1 and is
-bumped on any shape change. Exit 0 whenever an envelope is produced (including no run and source
-conditions); exit 2 only for no discoverable project or invalid arguments.
+writes, never takes or releases the claim, and never signals. Feature File entries use
+project-relative POSIX paths for in-repo feature directories and canonical absolute POSIX paths for
+declared external feature directories; `--file` accepts either form when strictly confined to the
+resolved declared feature directory (`SPECIFY_FEATURE_DIRECTORY` taking precedence over
+`.specify/feature.json`). `schema_version` starts at 1 and is bumped on any shape change. Exit 0
+whenever an envelope is produced (including no run and source conditions); exit 2 only for no
+discoverable project or invalid arguments.
 
 **Self-update contract.** A frontend records the `schema_version` (read command) and
 `protocol_version` (host `status`) it supports. On mismatch it runs `workflow-cockpit install` once,

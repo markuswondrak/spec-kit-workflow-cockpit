@@ -63,6 +63,8 @@ class ContextIndexTests(unittest.TestCase):
     def test_index_never_copies_the_resolved_feature_directory(self):
         writer = ContextIndexWriter(self.root)
         content = writer.render(run_id="cockpit-abc123", definition=self.definition)
+        self.assertIn("SPECIFY_FEATURE_DIRECTORY", content)
+        self.assertIn("SPECIFY_FEATURE_NO_PERSIST", content)
         self.assertIn("feature_directory", content)
         self.assertNotIn("specs/demo", content)
 
@@ -113,6 +115,7 @@ class CockpitSkillTests(unittest.TestCase):
         for rule in (
             "cockpit-run-context",
             ".specify/workflows/runs/current_run",
+            "SPECIFY_FEATURE_DIRECTORY",
             "Workflow Cockpit alone owns a run",
             "`specify workflow run`",
             "`specify workflow resume`",
