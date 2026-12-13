@@ -210,6 +210,14 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         reader, writer = await self.connect()
         try:
+            writer.write(p.encode(p.request("status", id="ready")))
+            await writer.drain()
+            while True:
+                ready = p.decode(await asyncio.wait_for(reader.readline(), timeout=3))
+                if ready.get("id") == "ready":
+                    self.assertTrue(ready["ok"])
+                    break
+
             # Both changes land in one poll tick, so the fan-out order is fixed.
             self.session.status = "paused"
             self.session.gate = gate()
