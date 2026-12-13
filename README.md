@@ -12,7 +12,7 @@ decide what happens next without leaving the terminal.
 <img width="1329" height="1060" alt="Bildschirmfoto vom 2026-09-16 08-45-59" src="https://github.com/user-attachments/assets/a544b8b8-1e5b-4f56-b734-6374ffe0fe17" />
 
 [Quickstart](#quickstart) | [Configuration](#configuration) |
-[Architecture](docs/architecture/README.md) | [Contributing](CONTRIBUTING.md)
+[Architecture Guide](https://markuswondrak.github.io/spec-kit-workflow-cockpit/) | [Architecture](docs/architecture/README.md) | [Contributing](CONTRIBUTING.md)
 
 ## Why Cockpit?
 
@@ -275,6 +275,7 @@ agents, not for loading the entire documentation set into every conversation.
 
 | Start here | What it contains |
 |---|---|
+| [Architecture guide](https://markuswondrak.github.io/spec-kit-workflow-cockpit/) | Top-down web guide to the problem, architecture, and codebase layout. |
 | [Architecture index](docs/architecture/README.md) | Goals, constraints, boundaries, components, runtime, deployment, and quality context. |
 | [Functional requirements](docs/architecture/01-introduction-and-goals.md) | Product promise, goals, and functional requirements. |
 | [Quality requirements](docs/architecture/10-quality-requirements.md) | Quality scenarios and acceptance targets. |

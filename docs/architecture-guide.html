@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>How Workflow Cockpit Works — From Idea to Implementation</title>
+  <style>
+    /* ==========================================================================
+       MINIMAL TERMINAL-EDITORIAL STYLE
+       Warm dark terminal palette, clean typography, sharp 1px rules, zero noise.
+       ========================================================================== */
+    :root {
+      --bg:      #101312;
+      --surface: #171C19;
+      --raised:  #1E2520;
+      --border:  #2E3831;
+      --muted:   #94A399;
+      --text:    #E5E9DF;
+      --green:   #9CD6AD;
+      --amber:   #E8BD79;
+      --coral:   #EF9387;
+      --blue:    #A1BFCE;
+
+      --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", "Iosevka", "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 14.5px;
+      line-height: 1.72;
+      scroll-behavior: smooth;
+    }
+
+    body {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 3.5rem 1.75rem 6rem;
+    }
+
+    /* Typography */
+    h1, h2, h3, h4 {
+      color: var(--text);
+      font-weight: 700;
+      line-height: 1.3;
+    }
+
+    h1 {
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+      margin-bottom: 0.9rem;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+      margin-bottom: 0.75rem;
+    }
+
+    h3 {
+      font-size: 1.02rem;
+      margin-bottom: 0.45rem;
+    }
+
+    p {
+      color: var(--text);
+      margin-bottom: 1rem;
+    }
+
+    p.lead {
+      font-size: 1.05rem;
+      color: var(--text);
+      margin-bottom: 1.25rem;
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    a {
+      color: var(--blue);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: var(--border);
+    }
+    a:hover {
+      color: var(--green);
+      text-decoration-color: var(--green);
+    }
+
+    code {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      padding: 0.08em 0.38em;
+      font-size: 0.9em;
+      color: var(--blue);
+    }
+
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1rem 1.15rem;
+      overflow-x: auto;
+      font-size: 0.86rem;
+      line-height: 1.55;
+      margin: 1rem 0 1.25rem;
+      color: var(--text);
+    }
+    pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+    }
+
+    ul, ol {
+      padding-left: 1.4rem;
+      margin-bottom: 1rem;
+    }
+    li {
+      margin-bottom: 0.45rem;
+    }
+
+    strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    /* Header & Table of Contents */
+    .doc-header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 2rem;
+      margin-bottom: 2.25rem;
+    }
+
+    .kicker {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--amber);
+      margin-bottom: 0.55rem;
+    }
+
+    .toc {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--green);
+      padding: 1.1rem 1.35rem;
+      margin-bottom: 3rem;
+    }
+
+    .toc-title {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 0.6rem;
+    }
+
+    .toc ol {
+      list-style: none;
+      padding-left: 0;
+      margin-bottom: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.35rem 1.5rem;
+    }
+
+    .toc li {
+      margin-bottom: 0;
+      font-size: 0.9rem;
+    }
+
+    .toc-num {
+      color: var(--green);
+      margin-right: 0.45rem;
+    }
+
+    /* Chapters */
+    .chapter {
+      margin-bottom: 3.75rem;
+      padding-top: 0.5rem;
+    }
+
+    .chapter-head {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.6rem;
+      margin-bottom: 1.35rem;
+    }
+
+    .chapter-num {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--green);
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+
+    /* Minimal structural boxes */
+    .box-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 1rem;
+      margin: 1.25rem 0 1.5rem;
+    }
+
+    .box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1.1rem 1.2rem;
+    }
+    .box.green { border-top: 2px solid var(--green); }
+    .box.amber { border-top: 2px solid var(--amber); }
+    .box.coral { border-top: 2px solid var(--coral); }
+    .box.blue  { border-top: 2px solid var(--blue); }
+
+    .box p:last-child {
+      margin-bottom: 0;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .note {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--amber);
+      padding: 0.95rem 1.2rem;
+      margin: 1.25rem 0;
+      font-size: 0.92rem;
+    }
+    .note.green { border-left-color: var(--green); }
+    .note.blue  { border-left-color: var(--blue); }
+    .note p:last-child { margin-bottom: 0; }
+
+    /* Diagrams */
+    .diagram-frame {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1.25rem;
+      margin: 1.35rem 0 1.5rem;
+    }
+    .diagram-frame svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .diagram-caption {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 0.75rem;
+      border-top: 1px dashed var(--border);
+      padding-top: 0.55rem;
+    }
+
+    /* Problem -> Solution Stories */
+    .story {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 1.3rem 1.4rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .story-label {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--amber);
+      margin-bottom: 0.25rem;
+    }
+
+    .story-steps {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-top: 0.85rem;
+    }
+    @media (max-width: 700px) {
+      .story-steps {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .story-col {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 0.85rem 1rem;
+      font-size: 0.9rem;
+    }
+    .story-col-title {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 0.35rem;
+      font-weight: 700;
+    }
+    .story-col-title.tension { color: var(--coral); }
+    .story-col-title.design  { color: var(--green); }
+    .story-col p:last-child  { margin-bottom: 0; color: var(--muted); }
+
+    /* Progressive Disclosure Drawers */
+    details {
+      margin-top: 0.85rem;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    summary {
+      padding: 0.55rem 0.9rem;
+      cursor: pointer;
+      font-size: 0.85rem;
+      color: var(--blue);
+      user-select: none;
+      list-style: none;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    summary::before {
+      content: "[+] ";
+      color: var(--muted);
+    }
+    details[open] summary::before {
+      content: "[-] ";
+      color: var(--green);
+    }
+    summary:hover {
+      background: var(--raised);
+      color: var(--green);
+    }
+
+    .drawer-body {
+      padding: 0.85rem 1rem 0.95rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .drawer-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Clean Conceptual Layout Wireframe */
+    .wireframe {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin: 1.25rem 0;
+      font-size: 0.86rem;
+    }
+    .wf-top, .wf-bottom {
+      padding: 0.65rem 1rem;
+      background: var(--surface);
+    }
+    .wf-top { border-bottom: 1px solid var(--border); }
+    .wf-bottom { border-top: 1px solid var(--border); color: var(--muted); }
+    .wf-mid {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+    }
+    @media (max-width: 640px) {
+      .wf-mid { grid-template-columns: 1fr; }
+    }
+    .wf-left {
+      padding: 1rem;
+      border-right: 1px solid var(--border);
+    }
+    .wf-right {
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .wf-tag {
+      font-size: 0.75rem;
+      color: var(--green);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      display: block;
+      margin-bottom: 0.25rem;
+    }
+
+    /* Directory Map Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0 1.5rem;
+      font-size: 0.89rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    th {
+      text-align: left;
+      padding: 0.65rem 0.9rem;
+      background: var(--raised);
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    td {
+      padding: 0.7rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    td.muted-cell {
+      color: var(--muted);
+    }
+
+    .doc-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 1.5rem;
+      margin-top: 4rem;
+      font-size: 0.84rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ========================================================================
+       HEADER
+       ======================================================================== -->
+  <header class="doc-header">
+    <div class="kicker">Spec Kit Workflow Cockpit // Architecture &amp; Codebase Guide</div>
+    <h1>How Workflow Cockpit Works</h1>
+    <p class="lead">
+      A top-down overview of Workflow Cockpit: the problem it solves on top of
+      <a href="https://github.com/github/spec-kit">GitHub Spec Kit</a>, its core architecture,
+      and how the Python codebase is organized.
+    </p>
+    <p class="muted" style="margin-bottom: 0; font-size: 0.88rem;">
+      Start at the top for the overall model. Expand the <code>[+]</code> sections or follow links
+      into <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/README.md"><code>docs/architecture/</code></a> for exact contracts and implementation details.
+    </p>
+  </header>
+
+  <nav class="toc" aria-label="Table of Contents">
+    <div class="toc-title">Contents</div>
+    <ol>
+      <li><a href="#ch1"><span class="toc-num">01</span>Problem &amp; Purpose</a></li>
+      <li><a href="#ch2"><span class="toc-num">02</span>Engine Integration: CLI for Actions, Files for State</a></li>
+      <li><a href="#ch3"><span class="toc-num">03</span>User Interface Structure</a></li>
+      <li><a href="#ch4"><span class="toc-num">04</span>System Architecture (Four Layers)</a></li>
+      <li><a href="#ch5"><span class="toc-num">05</span>Key Design Mechanisms</a></li>
+      <li><a href="#ch6"><span class="toc-num">06</span>Codebase &amp; Documentation Map</a></li>
+    </ol>
+  </nav>
+
+  <!-- ========================================================================
+       01 / PROBLEM & PURPOSE
+       ======================================================================== -->
+  <section class="chapter" id="ch1">
+    <div class="chapter-head">
+      <span class="chapter-num">01 // Problem &amp; Purpose</span>
+      <h2>Supervising Automated Spec Kit Workflows</h2>
+    </div>
+
+    <p>
+      In <a href="https://github.com/github/spec-kit">GitHub Spec Kit</a> (<em>Spec-Driven Development</em>),
+      features progress through structured repository artifacts—a specification (<code>spec.md</code>), a
+      technical plan (<code>plan.md</code>), a task breakdown (<code>tasks.md</code>), and implementation—driven
+      through the <code>specify</code> CLI.
+    </p>
+
+    <p>
+      Spec Kit also provides a <strong>workflow engine</strong>. Rather than invoking each agent command manually,
+      a YAML workflow definition (such as <a href="https://github.com/markuswondrak/spec-kit-extended-flow">Spec-Kit Extended Flow</a>)
+      chains steps automatically and pauses at declared <strong>human gates</strong> so a developer can review
+      generated artifacts and choose a declared outcome (such as <em>approve</em> or <em>reject</em>) before execution continues.
+    </p>
+
+    <p>
+      Running an automated workflow directly in a standard scrolling terminal introduces three practical problems:
+    </p>
+
+    <div class="box-grid">
+      <div class="box coral">
+        <h3>1. Limited visibility into workflow state</h3>
+        <p>
+          Continuous agent output quickly scrolls past earlier status lines, making it difficult to verify the
+          active Git branch, current workflow step, elapsed time, and prior step outcomes.
+        </p>
+      </div>
+      <div class="box amber">
+        <h3>2. Disconnected gate reviews</h3>
+        <p>
+          When the engine pauses at a review gate, the artifacts that inform the decision (<code>spec.md</code>,
+          <code>plan.md</code>) are not visible alongside the prompt, requiring separate terminals or editors.
+        </p>
+      </div>
+      <div class="box blue">
+        <h3>3. Uncertain process cleanup and recovery</h3>
+        <p>
+          Interrupting or closing a terminal leaves ambiguity around whether child agent processes terminated
+          cleanly, and makes adopting a paused or failed run error-prone.
+        </p>
+      </div>
+    </div>
+
+    <div class="note green">
+      <p>
+        <strong>Workflow Cockpit's Approach:</strong> Provide a dedicated terminal UI scoped to
+        <strong>one workflow run in one Git worktree</strong>. Spec Kit and the configured coding agents execute
+        the steps; Cockpit provides status visibility, in-place document review, explicit gate decisions, and
+        reliable process cleanup.
+      </p>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       02 / ENGINE INTEGRATION
+       ======================================================================== -->
+  <section class="chapter" id="ch2">
+    <div class="chapter-head">
+      <span class="chapter-num">02 // Engine Integration</span>
+      <h2>Treating Spec Kit as an External Process</h2>
+    </div>
+
+    <p>
+      A primary architectural constraint is how Cockpit communicates with <code>specify</code>. Two tightly
+      coupled integration approaches are intentionally avoided:
+    </p>
+    <ul>
+      <li>
+        <strong>Importing Spec Kit's Python internals:</strong> Spec Kit evolves on its own release cycle.
+        Importing internal modules would tie Cockpit to private APIs that can change between releases.
+      </li>
+      <li>
+        <strong>Inferring workflow state from terminal output:</strong> Parsing live stdout text creates a
+        second, fragile state model that drifts whenever log formatting or agent output changes.
+      </li>
+    </ul>
+
+    <p>
+      Instead, Cockpit separates writes and reads strictly—<strong>CLI commands for actions, and persisted run files for state</strong>:
+    </p>
+
+    <div class="diagram-frame">
+      <svg viewBox="0 0 820 264" aria-label="Read/Write Asymmetry Diagram">
+        <!-- Left Box: Workflow Cockpit (x: 16..210, y: 34..160, cx: 113) -->
+        <rect x="16" y="34" width="194" height="126" fill="#1E2520" stroke="#9CD6AD" stroke-width="2" />
+        <text x="113" y="78" text-anchor="middle" fill="#E5E9DF" font-family="monospace" font-weight="bold" font-size="13.5">Workflow Cockpit</text>
+        <text x="113" y="102" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="11">1 process = 1 run</text>
+        <text x="113" y="122" text-anchor="middle" fill="#9CD6AD" font-family="monospace" font-size="11">zero engine imports</text>
+
+        <!-- Right Top Box: specify CLI Engine (x: 550..804, y: 34..116, cx: 677) -->
+        <rect x="550" y="34" width="254" height="82" fill="#171C19" stroke="#2E3831" stroke-width="1.5" />
+        <text x="677" y="68" text-anchor="middle" fill="#E5E9DF" font-family="monospace" font-weight="bold" font-size="13">specify CLI Engine</text>
+        <text x="677" y="91" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="11">executes steps &amp; gates</text>
+
+        <!-- Arrow 1: Cockpit -> specify CLI (y: 66, gap x: 210..550 = 340px) -->
+        <line x1="210" y1="66" x2="538" y2="66" stroke="#9CD6AD" stroke-width="1.8" />
+        <polygon points="538,61 550,66 538,71" fill="#9CD6AD" />
+        <text x="380" y="54" text-anchor="middle" fill="#9CD6AD" font-family="monospace" font-size="11">1. ACTIONS: specify workflow run / resume</text>
+
+        <!-- Arrow 2: specify CLI -> Cockpit (dashed diagnostic stream, y: 102) -->
+        <line x1="550" y1="102" x2="222" y2="102" stroke="#94A399" stroke-width="1.4" stroke-dasharray="5 4" />
+        <polygon points="222,97 210,102 222,107" fill="#94A399" />
+        <text x="380" y="120" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">live terminal stream (evidence only)</text>
+
+        <!-- Vertical Arrow: specify -> Disk Files (x: 677, y: 116..174) -->
+        <line x1="677" y1="116" x2="677" y2="162" stroke="#E8BD79" stroke-width="1.6" />
+        <polygon points="672,162 677,174 682,162" fill="#E8BD79" />
+        <text x="688" y="149" text-anchor="start" fill="#E8BD79" font-family="monospace" font-size="10.5">writes</text>
+
+        <!-- Right Bottom Box: Persisted Run Files (x: 550..804, y: 174..242, midY: 208) -->
+        <rect x="550" y="174" width="254" height="68" fill="#171C19" stroke="#E8BD79" stroke-width="1.6" />
+        <text x="677" y="201" text-anchor="middle" fill="#E8BD79" font-family="monospace" font-weight="bold" font-size="11.5">.specify/workflows/runs/&lt;id&gt;/</text>
+        <text x="677" y="222" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10">workflow.yml, state.json, log.jsonl</text>
+
+        <!-- Arrow 3: Disk Files -> bottom of Cockpit (clean 90-degree turn at 113,208 up to 113,160) -->
+        <path d="M 550 208 L 113 208 L 113 172" fill="none" stroke="#A1BFCE" stroke-width="1.8" />
+        <polygon points="108,172 113,160 118,172" fill="#A1BFCE" />
+        <text x="380" y="196" text-anchor="middle" fill="#A1BFCE" font-family="monospace" font-size="11">2. STATE: read persisted run files</text>
+      </svg>
+      <div class="diagram-caption">
+        Cockpit never mutates workflow state files directly. Only <code>specify</code> advances a workflow; Cockpit
+        watches the persisted files <code>specify</code> writes to disk.
+      </div>
+    </div>
+
+    <details>
+      <summary>Where is the exact <code>specify</code> CLI contract documented?</summary>
+      <div class="drawer-body">
+        <p>
+          Startup verifies the installed <code>specify</code> binary using non-mutating version and <code>--help</code>
+          capability probes rather than assuming features from a version number alone. The full engine contract
+          (supported version range, launch flags, persisted run files, and gate resume flags) is maintained in
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/03-context-and-scope.md#engine-contract">arc42 §3 — Context and Scope (Engine contract)</a>
+          and verified by <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/tests/contract"><code>tests/contract/</code></a>.
+        </p>
+      </div>
+    </details>
+  </section>
+
+  <!-- ========================================================================
+       03 / USER INTERFACE STRUCTURE
+       ======================================================================== -->
+  <section class="chapter" id="ch3">
+    <div class="chapter-head">
+      <span class="chapter-num">03 // User Interface Structure</span>
+      <h2>A Single State-Driven Workspace</h2>
+    </div>
+
+    <p>
+      Rather than acting as a multi-run dashboard, one Cockpit session binds to <strong>at most one run</strong>
+      and organizes the terminal into four regions:
+    </p>
+
+    <div class="wireframe" aria-label="Conceptual Layout of Workflow Cockpit">
+      <div class="wf-top">
+        <span class="wf-tag">Header Rail — Run Status &amp; Context</span>
+        Current Git branch, workflow status (Running / Paused at Gate / Complete / Failed), elapsed time, and run ID.
+      </div>
+      <div class="wf-mid">
+        <div class="wf-left">
+          <span class="wf-tag">Left: Runway</span>
+          <strong>Workflow progress</strong>
+          <p class="muted" style="margin-top:0.4rem; margin-bottom:0;">
+            The workflow's declared steps, branches, loops, and sub-workflows overlaid with live completion status and step durations.
+          </p>
+        </div>
+        <div class="wf-right">
+          <div>
+            <span class="wf-tag">Right: State-Driven Focus Canvas</span>
+            <strong>Context-sensitive workspace</strong>
+            <p class="muted" style="margin-top:0.35rem; margin-bottom:0;">
+              Adapts to the current run state: live output while steps execute; formatted Markdown review of
+              <strong>Feature Files</strong> (<code>spec.md</code>, <code>plan.md</code>, etc.) plus the declared
+              <strong>Gate Decision</strong> options when paused at a gate; or the outcome summary once finished.
+            </p>
+          </div>
+          <div style="border-top: 1px dashed var(--border); padding-top: 0.65rem;">
+            <span class="wf-tag">Engine Output Tail</span>
+            <span class="muted">Bounded, ANSI-cleaned live stream from the running <code>specify</code> child process.</span>
+          </div>
+        </div>
+      </div>
+      <div class="wf-bottom">
+        <strong>Command Rail:</strong> Keyboard shortcuts valid in the current state (for example: switch views, open <code>$EDITOR</code> at a gate, confirm a gate option, resume a failed run, or abort).
+      </div>
+    </div>
+
+    <p class="muted" style="font-size: 0.9rem;">
+      Terminology note: Cockpit refers to the reviewed directory as <strong>Feature Files</strong> (the entire
+      feature folder declared in <code>.specify/feature.json</code>), not a "diff", so reviewers can inspect full
+      documents including files created before the run started. See the <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/glossary.md">Glossary</a> for
+      pinned domain terms.
+    </p>
+  </section>
+
+  <!-- ========================================================================
+       04 / SYSTEM ARCHITECTURE
+       ======================================================================== -->
+  <section class="chapter" id="ch4">
+    <div class="chapter-head">
+      <span class="chapter-num">04 // System Architecture</span>
+      <h2>Four Architectural Layers</h2>
+    </div>
+
+    <p>
+      To keep responsibilities separated and testable without a running terminal UI, the codebase is organized
+      into four layers with strictly downward dependencies:
+    </p>
+
+    <div class="diagram-frame">
+      <svg viewBox="0 0 820 344" aria-label="Four Architectural Layers">
+        <!-- Layer 1: Frontends (x: 20..400 cx:210, x: 420..800 cx:610) -->
+        <rect x="20" y="16" width="380" height="64" fill="#1E2520" stroke="#9CD6AD" stroke-width="1.6" />
+        <text x="210" y="42" text-anchor="middle" fill="#E5E9DF" font-family="monospace" font-weight="bold" font-size="12.5">1A. Interactive TUI (ui/)</text>
+        <text x="210" y="62" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">ONLY folder allowed to import Textual</text>
+
+        <rect x="420" y="16" width="380" height="64" fill="#1E2520" stroke="#A1BFCE" stroke-width="1.6" />
+        <text x="610" y="42" text-anchor="middle" fill="#E5E9DF" font-family="monospace" font-weight="bold" font-size="12.5">1B. Script &amp; IDE Surfaces (cli.py, host/)</text>
+        <text x="610" y="62" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">Unix socket (serve) &amp; JSON (context)</text>
+
+        <!-- Arrows down to Layer 2 (exact centers x: 210 and x: 610) -->
+        <line x1="210" y1="80" x2="210" y2="104" stroke="#94A399" stroke-width="1.5" />
+        <polygon points="205,103 210,114 215,103" fill="#94A399" />
+        <line x1="610" y1="80" x2="610" y2="104" stroke="#94A399" stroke-width="1.5" />
+        <polygon points="605,103 610,114 615,103" fill="#94A399" />
+
+        <!-- Layer 2: Session Coordination (x: 20..800 cx:410) -->
+        <rect x="20" y="114" width="780" height="64" fill="#171C19" stroke="#E8BD79" stroke-width="1.6" />
+        <text x="410" y="140" text-anchor="middle" fill="#E8BD79" font-family="monospace" font-weight="bold" font-size="13">2. Session Coordinator (session/)</text>
+        <text x="410" y="160" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="11">CockpitSession facade: binds one run, polling, adoption, gate &amp; resume tokens</text>
+
+        <!-- Arrows down to Layer 3 and 4 (exact centers x: 210 and x: 610) -->
+        <line x1="210" y1="178" x2="210" y2="202" stroke="#94A399" stroke-width="1.5" />
+        <polygon points="205,201 210,212 215,201" fill="#94A399" />
+        <line x1="610" y1="178" x2="610" y2="202" stroke="#94A399" stroke-width="1.5" />
+        <polygon points="605,201 610,212 615,201" fill="#94A399" />
+
+        <!-- Layer 3 & 4: Domain Services & Engine Boundary -->
+        <rect x="20" y="212" width="380" height="74" fill="#171C19" stroke="#A1BFCE" stroke-width="1.5" />
+        <text x="210" y="238" text-anchor="middle" fill="#A1BFCE" font-family="monospace" font-weight="bold" font-size="12.5">3. Read Model &amp; Domain (services/)</text>
+        <text x="210" y="257" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">YAML/graph parser, tolerant file readers,</text>
+        <text x="210" y="273" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">claims, feature-file review, Git state</text>
+
+        <rect x="420" y="212" width="380" height="74" fill="#171C19" stroke="#EF9387" stroke-width="1.5" />
+        <text x="610" y="238" text-anchor="middle" fill="#EF9387" font-family="monospace" font-weight="bold" font-size="12.5">4. Engine Boundary (engine/)</text>
+        <text x="610" y="257" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">ONLY place spawning specify, managing</text>
+        <text x="610" y="273" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">internal PTY output, or signalling PGIDs</text>
+
+        <!-- Startup / Styling Footnote Bar -->
+        <rect x="20" y="302" width="780" height="28" fill="#171C19" stroke="#2E3831" stroke-width="1" />
+        <text x="410" y="320" text-anchor="middle" fill="#94A399" font-family="monospace" font-size="10.5">Support: bootstrap/ (discovery &amp; checks) · styling/ (data-only themes) · skills/</text>
+      </svg>
+      <div class="diagram-caption">
+        Two strict boundaries apply: Textual is imported only inside <code>ui/</code>, keeping the domain and session
+        layers testable without a running UI; subprocess creation and OS signal handling are isolated inside <code>engine/</code>.
+      </div>
+    </div>
+
+    <details>
+      <summary>See the full component breakdown in arc42 §5</summary>
+      <div class="drawer-body">
+        <p>
+          Every component in each layer and its single responsibility is documented in
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/05-building-block-view.md">arc42 §5 — Building Block View</a>,
+          and the boundaries between them are defined in
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/02-constraints.md#boundaries">arc42 §2 — Constraints (Boundaries)</a>.
+        </p>
+      </div>
+    </details>
+  </section>
+
+  <!-- ========================================================================
+       05 / KEY DESIGN MECHANISMS
+       ======================================================================== -->
+  <section class="chapter" id="ch5">
+    <div class="chapter-head">
+      <span class="chapter-num">05 // Key Design Mechanisms</span>
+      <h2>From Requirements to Implementation</h2>
+    </div>
+
+    <p>
+      Five core technical requirements shape the implementation of Workflow Cockpit. Each section below contrasts
+      the underlying problem with how the codebase addresses it.
+    </p>
+
+    <!-- Story 1 -->
+    <article class="story">
+      <div class="story-label">Mechanism 1 // UI Responsiveness</div>
+      <h3>Non-Blocking Polling and Bounded Reads</h3>
+      <div class="story-steps">
+        <div class="story-col">
+          <div class="story-col-title tension">Problem</div>
+          <p>
+            Cockpit polls run files and Git branch state continuously. Reading growing JSON logs or invoking
+            <code>git</code> directly on the UI render thread—or reading unbounded log files—would block input
+            and exhaust memory.
+          </p>
+        </div>
+        <div class="story-col">
+          <div class="story-col-title design">Implementation</div>
+          <p>
+            All disk and Git reads run off the render thread in exclusive background workers, and <strong>every
+            file read is size-bounded</strong>. Readers check file signatures so unchanged files are skipped and
+            atomic replacements (<code>os.replace</code>) are handled cleanly. Each poll publishes an
+            <strong>immutable <code>RunSnapshot</code></strong>; the UI renders that snapshot while preserving
+            selection, focus, and scroll position.
+          </p>
+        </div>
+      </div>
+      <details>
+        <summary>Where to see this in code &amp; docs</summary>
+        <div class="drawer-body">
+          <p>
+            Shared read bounds live in <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/limits.py"><code>services/limits.py</code></a>
+            and <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/log_aggregator.py"><code>services/log_aggregator.py</code></a> so discovery,
+            live polling, and CLI commands use identical limits. Background worker isolation and immutable snapshot
+            patterns are documented in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/08-crosscutting-concepts.md">arc42 §8 — Crosscutting Concepts</a>
+            (<a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0001-snapshot-transport.md">ADR-0001</a>,
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0002-heavy-io-thread-workers.md">ADR-0002</a>).
+          </p>
+        </div>
+      </details>
+    </article>
+
+    <!-- Story 2 -->
+    <article class="story">
+      <div class="story-label">Mechanism 2 // Human Gates &amp; Nested Workflows</div>
+      <h3>Deterministic, Write-Once Gate Decisions</h3>
+      <div class="story-steps">
+        <div class="story-col">
+          <div class="story-col-title tension">Problem</div>
+          <p>
+            A workflow can invoke nested sub-workflows where multiple scopes reuse the same step ID (such as
+            <code>review</code>). In addition, some gates accept a structured CLI input
+            (<code>specify workflow resume -i verdict=approve</code>) while interactive fallback gates read from
+            a terminal prompt, where resending input could answer a subsequent gate.
+          </p>
+        </div>
+        <div class="story-col">
+          <div class="story-col-title design">Implementation</div>
+          <p>
+            Before starting, Cockpit validates that every declared gate can be deterministically answered.
+            At runtime, it walks the persisted execution tree <strong>children-first</strong> to locate the exact
+            active gate, traces nested input mappings back to the root workflow input, and binds an opaque
+            <strong>write-once decision token</strong> to each gate occurrence—preferring structured
+            <code>resume -i</code> and never resending an unverified PTY write.
+          </p>
+        </div>
+      </div>
+      <details>
+        <summary>Where to see this in code &amp; docs</summary>
+        <div class="drawer-body">
+          <p>
+            Execution-tree decoding and walking live in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/execution_tree.py"><code>services/execution_tree.py</code></a> and
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/execution_walk.py"><code>services/execution_walk.py</code></a>;
+            upward input tracing lives in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/verdict_trace.py"><code>services/verdict_trace.py</code></a>;
+            write-once coordination lives in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/session/gate_decision.py"><code>session/gate_decision.py</code></a>.
+            See <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/06-runtime-view.md#gate-decision">arc42 §6 — Runtime View (Gate decision)</a>
+            and <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0015-read-the-persisted-execution-tree.md">ADR-0015</a>.
+          </p>
+        </div>
+      </details>
+    </article>
+
+    <!-- Story 3 -->
+    <article class="story">
+      <div class="story-label">Mechanism 3 // Process Safety</div>
+      <h3>Safe Process-Group Termination</h3>
+      <div class="story-steps">
+        <div class="story-col">
+          <div class="story-col-title tension">Problem</div>
+          <p>
+            <code>specify</code> exposes no <code>workflow abort</code> command, and running steps frequently spawn
+            child coding-agent processes. Signalling only the top PID orphans child processes, whereas signalling a
+            saved Unix process-group ID (PGID) after the child has exited risks hitting an unrelated process if the
+            OS reuses that ID.
+          </p>
+        </div>
+        <div class="story-col">
+          <div class="story-col-title design">Implementation</div>
+          <p>
+            <code>EngineSupervisor</code> preallocates the run ID (via <code>SPECKIT_WORKFLOW_RUN_ID</code>) before
+            spawning <code>specify</code> into its own isolated process group. On Abort or catchable shutdown signals,
+            it acquires a lock, <strong>verifies the owned child process has not yet been reaped</strong>, and only
+            then signals the group with bounded escalation (<code>SIGINT</code> -&gt; <code>SIGTERM</code> -&gt; <code>SIGKILL</code>).
+          </p>
+        </div>
+      </div>
+      <details>
+        <summary>Where to see this in code &amp; docs</summary>
+        <div class="drawer-body">
+          <p>
+            Implemented in <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/engine/supervisor.py"><code>engine/supervisor.py</code></a>
+            and <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/session/signals.py"><code>session/signals.py</code></a>.
+            Design rationale is recorded in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0005-preallocated-run-identity.md">ADR-0005</a> and
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0006-signal-only-live-group.md">ADR-0006</a>.
+          </p>
+        </div>
+      </details>
+    </article>
+
+    <!-- Story 4 -->
+    <article class="story">
+      <div class="story-label">Mechanism 4 // Recovery &amp; Single Ownership</div>
+      <h3>Single-Owner Claims, Adoption, and Resume</h3>
+      <div class="story-steps">
+        <div class="story-col">
+          <div class="story-col-title tension">Problem</div>
+          <p>
+            A paused or failed run needs to remain resumable in a later Cockpit session without allowing two active
+            sessions to control the same run concurrently, and without breaking if the installed workflow definition
+            changed after the run started.
+          </p>
+        </div>
+        <div class="story-col">
+          <div class="story-col-title design">Implementation</div>
+          <p>
+            Every Cockpit-owned run holds an atomic <code>.cockpit-owner.json</code> claim containing PID and process
+            start-time metadata, allowing stale claims from crashed processes to be recovered without signalling while
+            blocking live foreign owners. Adopting loads the run's frozen launch-copy <code>workflow.yml</code>
+            without spawning a process, enabling gate decisions, one-time resume of failed runs, or read-only
+            <strong>View-Only</strong> inspection of any run.
+          </p>
+        </div>
+      </div>
+      <details>
+        <summary>Where to see this in code &amp; docs</summary>
+        <div class="drawer-body">
+          <p>
+            See <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/run_catalog.py"><code>services/run_catalog.py</code></a>,
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/run_claim.py"><code>services/run_claim.py</code></a>,
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/session/adoption.py"><code>session/adoption.py</code></a>, and
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/session/resume.py"><code>session/resume.py</code></a>, alongside
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0010-adopt-paused-runs.md">ADR-0010</a> and
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0014-resume-failed-runs.md">ADR-0014</a>.
+          </p>
+        </div>
+      </details>
+    </article>
+
+    <!-- Story 5 -->
+    <article class="story">
+      <div class="story-label">Mechanism 5 // External Agents, Scripts &amp; Other Frontends</div>
+      <h3>External Agents, CLI Queries, and the Headless Host</h3>
+      <div class="story-steps">
+        <div class="story-col">
+          <div class="story-col-title tension">Problem</div>
+          <p>
+            External coding agents (Claude Code, GitHub Copilot, OpenCode), scripts, and IDE extensions need access
+            to the current run's state or lifecycle. Writing a copied status summary to disk would drift out of date
+            as soon as the workflow advanced.
+          </p>
+        </div>
+        <div class="story-col">
+          <div class="story-col-title design">Implementation</div>
+          <p>
+            Cockpit writes a <strong>pointer pair</strong> (<code>current_run</code> Markdown and
+            <code>current_run.json</code>) that names the active run directory without copying run state, and installs
+            the <code>cockpit-run-context</code> skill into the project's agent integration. Three CLI subcommands
+            expose the same core services without Textual: <code>context --json</code> (stateless read-only view),
+            <code>install</code> (artifact installer), and <code>serve</code> (detached headless Unix-socket host).
+          </p>
+        </div>
+      </div>
+      <details>
+        <summary>Where to see this in code &amp; docs</summary>
+        <div class="drawer-body">
+          <p>
+            Entry routing lives in <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/cli.py"><code>cli.py</code></a>;
+            the read envelope lives in <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/services/file_view.py"><code>services/file_view.py</code></a>;
+            the headless Unix-socket host lives in <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/host"><code>workflow_cockpit/host/</code></a>;
+            and the agent skill lives in
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/skills/cockpit-run-context/SKILL.md"><code>skills/cockpit-run-context/SKILL.md</code></a>.
+            See <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0013-context-index-pointer-and-start-claim.md">ADR-0013</a>,
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0016-headless-host-and-json-protocol.md">ADR-0016</a>, and
+            <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/0017-installer-policies-and-read-envelope.md">ADR-0017</a>.
+          </p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <!-- ========================================================================
+       06 / CODEBASE & DOCUMENTATION MAP
+       ======================================================================== -->
+  <section class="chapter" id="ch6">
+    <div class="chapter-head">
+      <span class="chapter-num">06 // Codebase &amp; Documentation Map</span>
+      <h2>Package Layout and Source-of-Truth Documentation</h2>
+    </div>
+
+    <p>
+      To avoid drift, this overview does not duplicate configuration bounds, timeouts, or file-level inventories.
+      In this repository, <strong>code is the source of truth for behavior</strong>, and the tested Markdown
+      architecture set under <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/README.md"><code>docs/architecture/</code></a> is the
+      <strong>source of truth for architectural intent and constraints</strong> (verified in CI by
+      <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/tests/docs"><code>tests/docs/</code></a>).
+    </p>
+
+    <h3>Source Layout (<code>workflow_cockpit/</code>)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%;">Directory / File</th>
+          <th>When You Should Look Here</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/workflow_cockpit/cli.py"><code>workflow_cockpit/cli.py</code></a></td>
+          <td class="muted-cell">Entry point for all four CLI surfaces: default TUI, <code>context --json</code>, <code>install</code>, and <code>serve</code>.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/bootstrap"><code>workflow_cockpit/bootstrap/</code></a></td>
+          <td class="muted-cell">Finding the nearest <code>.specify/</code> project root, preflight checks, and probing <code>specify</code> CLI compatibility.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/session"><code>workflow_cockpit/session/</code></a></td>
+          <td class="muted-cell"><code>CockpitSession</code> (the single facade frontends call), polling loop, run adoption, and write-once gate/resume coordinators.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/services"><code>workflow_cockpit/services/</code></a></td>
+          <td class="muted-cell">Pure-Python domain logic: workflow YAML &amp; graph parsing, execution-tree reading, bounded file/log readers, ownership claims, pointers, feature-file review, and the <code>FileView</code> JSON envelope.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/engine"><code>workflow_cockpit/engine/</code></a></td>
+          <td class="muted-cell"><code>EngineSupervisor</code> (process-group spawning &amp; verified abort escalation), internal PTY streaming, output normalization, and CLI/PTY gate executors.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/ui"><code>workflow_cockpit/ui/</code></a></td>
+          <td class="muted-cell">Textual app, screens (Preflight, Launch, Cockpit, Confirm, Help), reusable flight-recorder widgets, <code>styles.tcss</code>, and <code>view_model.py</code>.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/host"><code>workflow_cockpit/host/</code></a></td>
+          <td class="muted-cell">Detached headless Unix-socket server (<code>.workflow-cockpit.sock</code>), line-delimited JSON protocol framing, and run-scoped lifetime rules.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/styling"><code>workflow_cockpit/styling/</code></a> &amp; <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/workflow_cockpit/skills"><code>skills/</code></a></td>
+          <td class="muted-cell">Data-only color templates (<code>cockpit</code>, <code>claude</code>, <code>github-copilot</code>, <code>opencode</code>) and the bundled <code>cockpit-run-context</code> agent skill.</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/tree/main/tests"><code>tests/</code></a></td>
+          <td class="muted-cell">Split by verification seam: <code>unit/</code> (headless services &amp; session), <code>textual/</code> (UI runs), <code>contract/</code> &amp; <code>pty/</code> (engine boundary &amp; socket), and <code>docs/</code> (architecture link/structure checks).</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Where to Read Next</h3>
+    <div class="box-grid">
+      <div class="box green">
+        <h3>Spec Kit &amp; Workflows</h3>
+        <p>
+          <a href="https://github.com/github/spec-kit">GitHub Spec Kit</a> (SDD &amp; <code>specify</code> CLI),
+          <a href="https://github.com/markuswondrak/spec-kit-extended-flow">Spec-Kit Extended Flow</a>, and the
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/README.md">Project README</a> for installation &amp; quickstart.
+        </p>
+      </div>
+      <div class="box amber">
+        <h3>Architecture &amp; ADRs</h3>
+        <p>
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/README.md">arc42 Architecture Index</a> (12 focused sections),
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/README.md">Decision Log (ADRs)</a> for why alternatives were rejected, and the
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/glossary.md">Pinned Glossary</a>.
+        </p>
+      </div>
+      <div class="box blue">
+        <h3>Contributing &amp; Rules</h3>
+        <p>
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> for local setup &amp; dogfooding workflow,
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/08-crosscutting-concepts.md">arc42 §8 Crosscutting Concepts</a> for code conventions, and
+          <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/AGENTS.md">AGENTS.md</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="doc-footer">
+    <span>Spec Kit Workflow Cockpit — Architectural Overview</span>
+    <span>
+      <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/README.md">README</a> ·
+      <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/architecture/README.md">arc42 Docs</a> ·
+      <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/decisions/README.md">ADRs</a> ·
+      <a href="https://github.com/markuswondrak/spec-kit-workflow-cockpit/blob/main/docs/glossary.md">Glossary</a>
+    </span>
+  </footer>
+
+</body>
+</html>
