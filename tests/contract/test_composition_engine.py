@@ -165,7 +165,9 @@ class CompositionContractTests(unittest.TestCase):
     def _until_paused(self, session, timeout=60.0):
         deadline = time.monotonic() + timeout
         snapshot = session.snapshot()
-        while time.monotonic() < deadline and not (snapshot.status == "paused" and not snapshot.process_live):
+        while time.monotonic() < deadline:
+            if snapshot.status == "paused" and session._supervisor.condition().reaped:
+                break
             time.sleep(0.1)
             snapshot = session.snapshot()
         return snapshot

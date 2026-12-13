@@ -69,6 +69,8 @@ class RunAdopter:
             )
         if descriptor.claim_state == ClaimState.LIVE_FOREIGN:
             raise AdoptError("Another live Cockpit owns this run; refusing to adopt it.")
+        if descriptor.adoption_blocker:
+            raise AdoptError(f"This run stays view-only: {descriptor.adoption_blocker}")
 
         claim = current_claim(run_id, owner_id, branch=branch)
         outcome = self.claims.acquire(run_id, claim)

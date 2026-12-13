@@ -98,6 +98,18 @@ class SupervisorTests(unittest.TestCase):
         self.assertIn("first", supervisor.output_lines)
         self.assertIn("second", supervisor.output_lines)
 
+    def test_quiet_resume_does_not_inherit_error_evidence_from_the_previous_child(self):
+        supervisor = EngineSupervisor(Path(sys.executable), self.root)
+        supervisor.start("run-1", [sys.executable, "-c", "print('old reason'); raise SystemExit(1)"])
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+        supervisor.resume("run-1", [sys.executable, "-c", "raise SystemExit(1)", "--json"])
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+        evidence = supervisor.condition()
+        self.assertEqual(evidence.exit_code, 1)
+        self.assertEqual(evidence.failure_detail, "")
+        self.assertEqual(evidence.stream_tail, ())
+        self.assertIn("old reason", supervisor.output_lines)
+
     def test_resume_rejected_while_live(self):
         supervisor = EngineSupervisor(Path(sys.executable), self.root)
         supervisor.start("run-1", [sys.executable, "-c", "import time; time.sleep(5)"])

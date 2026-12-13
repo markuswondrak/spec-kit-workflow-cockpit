@@ -41,7 +41,7 @@ class ConfirmScreen(ModalScreen[bool]):
             yield Static(self.eyebrow, classes="eyebrow")
             yield Static(self.heading, id="confirm-heading")
             yield Static(self.effect, id="confirm-effect", markup=False)
-            yield Static(self.note, classes="muted")
+            yield Static(self.note, classes="muted", markup=False)
             with Horizontal(classes="sheet-actions"):
                 yield Button(self.confirm_label, id="confirm", variant="error" if self.destructive else "warning")
                 yield Button("Go back", id="cancel")

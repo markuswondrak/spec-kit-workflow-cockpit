@@ -8,6 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+from tests.contract.test_context_command import run_cli
+from tests.fixtures import run_trees as rt
 from tests.support import (
     FakeGit,
     compatibility_result,
@@ -17,7 +19,9 @@ from tests.support import (
     write_workflow,
 )
 from workflow_cockpit.bootstrap.compatibility import Compatibility
+from workflow_cockpit.engine.command_output import MAX_JSON_REPLY_BYTES
 from workflow_cockpit.engine.supervisor import EngineSupervisor
+from workflow_cockpit.services.current_run_pointer import CurrentRunPointerReader
 from workflow_cockpit.session.cockpit_session import CockpitSession, SessionError
 from workflow_cockpit.session.dependencies import (
     CockpitEnvironment,
@@ -50,6 +54,81 @@ class EngineContractTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def new_session(self):
+        supervisor = EngineSupervisor(self.fake, self.root)
+        env = CockpitEnvironment(self.root, replace(compatibility_result(), executable=self.fake))
+        services = replace(CockpitServices.for_environment(env), git=FakeGit())
+        session = CockpitSession(env, services=services, engine=EngineRuntime(supervisor=supervisor))
+        return session, supervisor
+
+    def test_prerun_failure_preserves_context_and_captures_final_partial_line(self):
+        pointer = CurrentRunPointerReader(self.root)
+        for has_previous in (False, True):
+            with self.subTest(has_previous=has_previous):
+                if has_previous:
+                    rt.live_flat(self.root, status="completed")
+                    before = (pointer.markdown_path.read_bytes(), pointer.json_path.read_bytes())
+                session, supervisor = self.new_session()
+                env = {
+                    "COCKPIT_TEST_FAIL_RUN": "1",
+                    "COCKPIT_TEST_FAILURE_STDERR": "\x1b[31mError: Invalid init options\x1b[0m",
+                }
+                with mock.patch.dict(os.environ, env):
+                    try:
+                        session.select("demo")
+                        started = session.start({"spec": "search"})
+                        self.assertTrue(wait_for(lambda supervisor=supervisor: supervisor.condition().reaped))
+                        final = session.snapshot()
+                    finally:
+                        session.close()
+                self.assertFalse((session.runs_dir / started.run_id).exists())
+                self.assertEqual(final.context_path, "")
+                self.assertEqual(final.engine_status, "initializing")
+                self.assertEqual(final.outcome.detail, "Error: Invalid init options")
+                code, payload, _ = run_cli("--project", str(self.root), "context", "--json")
+                self.assertEqual(code, 0)
+                if has_previous:
+                    self.assertEqual((pointer.markdown_path.read_bytes(), pointer.json_path.read_bytes()), before)
+                    self.assertEqual(json.loads(payload)["run"]["run_id"], rt.RUN_ID)
+                else:
+                    self.assertFalse(pointer.markdown_path.exists())
+                    self.assertFalse(pointer.json_path.exists())
+                    self.assertIsNone(json.loads(payload)["run"])
+
+    def test_structured_resume_uses_the_current_reply_or_normalized_stderr(self):
+        run_dir = rt.paused_gate(self.root)
+        before = (run_dir / "state.json").read_bytes()
+        json_error = '{\n  "status": "failed",\n  "error": "could not load the integration"\n}'
+        stderr = "\x1b[31mError:\x1b[0m Invalid resume input"
+        for stdout, expected in (
+            (json_error, "could not load the integration"),
+            ("", "Error: Invalid resume input"),
+            ("{broken reply", "Error: Invalid resume input"),
+            (json_error + " " * MAX_JSON_REPLY_BYTES, "Error: Invalid resume input"),
+        ):
+            with self.subTest(stdout_len=len(stdout)):
+                session, supervisor = self.new_session()
+                env = {
+                    "COCKPIT_TEST_FAIL_RESUME": "1",
+                    "COCKPIT_TEST_FAILURE_STDOUT": stdout,
+                    "COCKPIT_TEST_FAILURE_STDERR": stderr,
+                }
+                with mock.patch.dict(os.environ, env):
+                    try:
+                        initial = session.adopt(rt.RUN_ID)
+                        session.submit_decision("approve", initial.gate.token)
+                        self.assertTrue(wait_for(lambda supervisor=supervisor: supervisor.condition().reaped))
+                        final = session.snapshot()
+                    finally:
+                        session.close()
+                self.assertIn(expected, final.diagnostic)
+                self.assertNotIn("\x1b", final.diagnostic)
+                if stdout == json_error:
+                    self.assertNotIn("Invalid resume input", final.diagnostic)
+                self.assertEqual(final.engine_status, "paused")
+                self.assertFalse(final.gate.selectable)
+                self.assertEqual((run_dir / "state.json").read_bytes(), before)
 
     def test_preflight_accepts_fake_engine(self):
         result = Compatibility().resolve_and_check(self.fake)

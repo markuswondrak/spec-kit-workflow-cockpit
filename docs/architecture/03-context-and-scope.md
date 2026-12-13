@@ -100,7 +100,18 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   `SPECIFY_INIT_DIR` is set to it on every child. `SPECKIT_WORKFLOW_RUN_ID` is used verbatim.
 - **Run files.** `runs/<run_id>/` contains `workflow.yml` (written first), then atomic
   `state.json`/`inputs.json` (temp file + `os.replace`) and append-only `log.jsonl`. Cockpit
-  refuses to spawn when the run directory already exists.
+  refuses to spawn when the run directory already exists. Since `specify 1.4.3`, startup
+  validation can exit before the engine creates the directory. Cockpit defers Start pointer
+  publication until the directory exists and it holds the claim, so an early rejection leaves the
+  prior pointer pair untouched. With no readable state it reports a bounded, normalized excerpt
+  from the exited process as a diagnostic, not as run state.
+- **Workflow origin.** Optional `state.json` fields `installed_workflow_id`,
+  `installed_registry_root`, and `installed_origin_tracked` identify the registry that gates
+  resume. An installed ID uses the current project unless a cross-project root is recorded; that
+  root must be absolute, present, a directory and non-symlinked. Legacy runs check the persisted
+  `workflow_id` locally; tracked runs without an installed ID bypass the check. Cockpit reads but
+  never changes the owner registry. Disabled workflows and unsafe or unreadable owners or
+  registries stay view-only; a missing registry or an absent entry is not itself disablement.
 - **Run-file bounds.** Every read of `state.json` is bounded by one shared constant,
   `MAX_STATE_BYTES` = 4 MiB (`workflow_cockpit/services/limits.py`), in both run discovery and the
   live reader. Above it the run is reported "state.json too large" and never read unbounded; the
@@ -108,7 +119,8 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   definition per bound call and retains each step's output after completion, which is why the bound
   is above the old 256 KiB discovery limit. The read command reuses these bounds and reports each
   truncation: the Feature Files index is capped at `MAX_FEATURE_FILES`, a single-file read is capped
-  at the UI's preview limit, and the pointer pair is capped at 64 KiB.
+  at the UI's preview limit, the pointer pair is capped at 64 KiB, and the workflow registry read
+  is capped at 1 MiB.
 - **Execution tree.** From `specify 1.1.3`, `state.json` also carries `execution` (version 2): the
   persisted tree of the root and called scopes, with a YAML `source` string zipped against a
   parallel `nodes` list of `phase`/`active`/`result`/`outcome` records, and one frozen definition
@@ -127,6 +139,12 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   node of the execution tree, and its `verdict_input` is traced through every call's `input:`
   mapping to the root input name the engine accepts, so the submission is always one
   `resume -i <root_input>=<choice>`.
+- **Resume errors.** On a non-zero exit, a structured resume can return an stdout JSON `error`
+  or stderr text. Cockpit captures stdout separately for `resume --json` (64 KiB parse limit) and
+  prefers a usable JSON error, then normalized stderr, then that invocation's output tail.
+  Bare Resume keeps its existing transport. The supervisor drains the exited command within a
+  bounded window before a new command can be submitted. Output and exit codes explain failures
+  without overriding `state.json` or authorizing another submission.
 
 Out of scope: workflow authoring/installation, built-in multi-run history, multi-run dashboards,
 automatic run cleanup or archiving, launching or editing workflow definitions, adopting `running`

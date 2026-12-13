@@ -105,6 +105,14 @@ def _interactive_gate(run_id: str, run_dir: str) -> int:
     return 1
 
 
+def _failure(command: str) -> bool:
+    if not os.environ.get(f"COCKPIT_TEST_FAIL_{command}"):
+        return False
+    sys.stdout.write(os.environ.get("COCKPIT_TEST_FAILURE_STDOUT", ""))
+    sys.stderr.write(os.environ.get("COCKPIT_TEST_FAILURE_STDERR", ""))
+    return True
+
+
 def main() -> int:
     args = sys.argv[1:]
     record = os.environ.get("COCKPIT_TEST_RECORD")
@@ -130,6 +138,8 @@ def main() -> int:
         print("Usage: run [OPTIONS] --input -i --json")
         return 0
     if args[:2] == ["workflow", "resume"]:
+        if _failure("RESUME"):
+            return 1
         run_id = args[2] if len(args) > 2 else os.environ.get("SPECKIT_WORKFLOW_RUN_ID", "unknown")
         run_dir = os.path.join(os.getcwd(), ".specify", "workflows", "runs", run_id)
         os.makedirs(run_dir, exist_ok=True)
@@ -150,6 +160,8 @@ def main() -> int:
         sys.stdout.flush()
         return 0
     if args[:2] == ["workflow", "run"]:
+        if _failure("RUN"):
+            return 1
         run_id = os.environ.get("SPECKIT_WORKFLOW_RUN_ID", "unknown")
         run_dir = os.path.join(os.getcwd(), ".specify", "workflows", "runs", run_id)
         if os.environ.get("COCKPIT_TEST_INTERACTIVE_GATE"):

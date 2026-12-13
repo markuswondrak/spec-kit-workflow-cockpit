@@ -31,12 +31,18 @@ be adopted while the first still drove it.
    released on a clean session close; a crash leaves it for liveness-based recovery. Adoption is
    unchanged and still acquires its claim before binding.
 
+3. **Publish only after materialization.** For Start, write the Markdown index and JSON twin
+   once the session observes the engine-created run directory and acquires its claim.
+   This also applies when the engine created the directory and already exited. A validation
+   error before directory creation leaves both pointer files untouched, including any previous
+   run they name. Adoption still publishes after binding the claimed existing run. Pointer
+   write failures are diagnostic; readers continue to report disagreement instead of guessing.
+
 ## Consequences
 
 - Issue #4 is impossible by construction: with no copied feature directory there is nothing that
   can drift, so no refresh-on-transition is needed.
-- The index never needs re-writing between Start/Adopt and deletion; the run binding is fixed when
-  the run is bound.
+- Once published, the index is not rewritten on state transitions; the run binding is fixed.
 - The single-owner guarantee now covers started runs: while Cockpit's process is alive its claim is
   live, so a second Cockpit refuses to adopt the run; after a crash the claim is stale and
   recoverable, exactly as for adopted runs.

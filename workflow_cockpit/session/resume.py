@@ -165,12 +165,12 @@ class ResumeCoordinator:
                 token=None,
                 reason="Only an adopted run can be resumed.",
             )
-        if condition.live:
+        if condition.live or not condition.reaped:
             return replace(
                 decision,
                 available=False,
                 token=None,
-                reason="The engine is running; wait for the run to stop before resuming.",
+                reason="Wait for the previous engine command to finish before resuming.",
             )
         if self._attempt is None:
             self._attempt = ResumeAttempt(key=key, token=secrets.token_urlsafe(12))
@@ -251,6 +251,8 @@ class ResumeCoordinator:
             raise ResumeError("Cannot resume a run in view-only mode.")
         if not self._adopted:
             raise ResumeError("Only an adopted run can be resumed.")
+        if condition.live or not condition.reaped:
+            raise ResumeError("Wait for the previous engine command to finish before resuming.")
         if state is None or not run_id or state.status not in ELIGIBLE_STATUSES:
             persisted = state.status if state else "unavailable"
             raise ResumeError(

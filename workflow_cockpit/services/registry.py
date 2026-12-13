@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+MAX_REGISTRY_BYTES = 1024 * 1024
 
 
 class RegistryError(Exception):
@@ -31,15 +34,38 @@ class WorkflowRegistry:
         self.registry_path = self.project_root / ".specify" / "workflows" / "workflow-registry.json"
 
     def load(self) -> dict[str, Any]:
-        if not self.registry_path.exists():
+        return self._load()
+
+    def read_for_resume(self) -> dict[str, Any]:
+        """Return entries for resume; a missing file is an empty registry."""
+        try:
+            for path in (self.registry_path, self.registry_path.parent, self.registry_path.parent.parent):
+                if path.is_symlink():
+                    raise RegistryError("Refusing to read a symlinked workflow registry")
+        except OSError as exc:
+            raise RegistryError(f"Failed to access workflow registry: {exc}") from exc
+        return self._load(missing_ok=True)["workflows"]
+
+    def _load(self, *, missing_ok: bool = False) -> dict[str, Any]:
+        try:
+            info = self.registry_path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise RegistryError("Workflow registry must be a regular file")
+            if info.st_size > MAX_REGISTRY_BYTES:
+                raise RegistryError(f"Workflow registry exceeds {MAX_REGISTRY_BYTES} bytes")
+            with self.registry_path.open("rb") as handle:
+                raw = handle.read(MAX_REGISTRY_BYTES + 1)
+            if len(raw) > MAX_REGISTRY_BYTES:
+                raise RegistryError(f"Workflow registry exceeds {MAX_REGISTRY_BYTES} bytes")
+            data = json.loads(raw.decode("utf-8"))
+        except FileNotFoundError as exc:
+            if missing_ok:
+                return {"workflows": {}}
             raise RegistryError(
                 f"Workflow registry not found: {self.registry_path}. "
                 "Install a workflow with 'specify workflow add'."
-            )
-        try:
-            with open(self.registry_path, encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            ) from exc
+        except (OSError, ValueError, RecursionError) as exc:
             raise RegistryError(f"Failed to read workflow registry: {exc}") from exc
         if not isinstance(data, dict):
             raise RegistryError("Workflow registry must be a JSON object.")

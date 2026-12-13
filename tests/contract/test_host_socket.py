@@ -298,6 +298,48 @@ class TerminalReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(server.socket_path.exists())
         self.assertEqual(lifetime.state, "exited")
 
+    async def test_early_failure_releases_host_without_replacing_current_run(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        previous = rt.live_flat(root, status="completed")
+        paths = (previous.parent / "current_run", previous.parent / "current_run.json")
+        before = tuple(path.read_bytes() for path in paths)
+        supervisor = FakeSupervisor()
+        session = CockpitSession(
+            CockpitEnvironment(root, compatibility_result()), engine=EngineRuntime(supervisor=supervisor)
+        )
+        self.addCleanup(session.close)
+        lifetime = HostLifetime()
+        ops = HostOperations(session, project_root=root, lifetime=lifetime, owner_id=session.owner_id)
+        result = await ops.dispatch("start", {"workflow_id": "demo", "values": {"spec": "search"}})
+        supervisor.finish(exit_code=1)
+        server = HostServer(project_root=root, operations=ops, session=session, lifetime=lifetime, poll_seconds=0.02)
+        await asyncio.wait_for(server.serve(), timeout=3)
+        self.assertEqual(lifetime.state, "exited")
+        self.assertFalse(server.socket_path.exists())
+        self.assertFalse((previous.parent / result["run"]["run_id"]).exists())
+        self.assertEqual(tuple(path.read_bytes() for path in paths), before)
+
+    async def test_host_adoption_refuses_disabled_workflow_without_writing_a_claim(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        rt.paused_gate(root)
+        write_registry(root, {"demo": {"enabled": False}})
+        supervisor = FakeSupervisor()
+        session = CockpitSession(
+            CockpitEnvironment(root, compatibility_result()), engine=EngineRuntime(supervisor=supervisor)
+        )
+        self.addCleanup(session.close)
+        ops = HostOperations(session, project_root=root, owner_id=session.owner_id)
+        with self.assertRaises(p.HostError) as caught:
+            await ops.dispatch("adopt", {"run_id": rt.RUN_ID})
+        self.assertEqual(caught.exception.code, p.BAD_REQUEST)
+        self.assertIn("specify workflow enable demo", caught.exception.message)
+        self.assertIsNone(RunClaimStore(root).read(rt.RUN_ID))
+        self.assertIsNone(supervisor.run_id)
+
 
 if __name__ == "__main__":
     unittest.main()

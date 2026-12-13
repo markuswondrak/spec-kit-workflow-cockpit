@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from .command_output import CommandOutput
 from .normalizer import OutputNormalizer
 from .pty_session import PtySession, WriteOutcome
 
@@ -40,6 +41,9 @@ class ProcessCondition:
     reaped: bool
     aborting: bool
     stdin_pty: bool = False
+    command: str | None = None
+    stream_tail: tuple[str, ...] = ()
+    failure_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,7 +75,7 @@ def build_run_argv(
 def build_resume_argv(
     executable: Path, run_id: str, verdict_input: str, choice: str
 ) -> list[str]:
-    """Structured resume: one verdict input, JSON outcome on stderr if needed."""
+    """Structured resume: one verdict input and a JSON reply on stdout."""
     return [
         str(executable),
         "workflow",
@@ -120,13 +124,15 @@ class EngineSupervisor:
         self._proc: subprocess.Popen | None = None
         self._pgid: int | None = None
         self._pty: PtySession | None = None
+        self._output: CommandOutput | None = None
+        self._stream_tail: tuple[str, ...] = ()
+        self._failure_detail = ""
         self._run_id: str | None = None
         self._reaped_event = threading.Event()
         self._exit_code: int | None = None
         self._abort_requested = False
         self._started_at: float | None = None
         self._command_kind: str | None = None
-        self._last_reaped_command: str | None = None
         self._stdin_policy = self._default_stdin
 
     @property
@@ -146,16 +152,13 @@ class EngineSupervisor:
         return self._abort_requested
 
     @property
-    def last_reaped_command(self) -> str | None:
-        return self._last_reaped_command
-
-    @property
     def output_lines(self) -> list[str]:
         return self.normalizer.lines
 
     @property
     def partial_line(self) -> str:
-        return self.normalizer.partial
+        output = self._output
+        return output.partial if output is not None else ""
 
     @property
     def output_emitted(self) -> int:
@@ -175,7 +178,7 @@ class EngineSupervisor:
         with self._lock:
             if self._proc is not None and not self._reaped_event.is_set():
                 raise SupervisorError("An engine process is already active.")
-            if self._reaped_event.is_set() or self._proc is not None:
+            if self._run_id is not None:
                 raise SupervisorError("This supervisor has already owned a process.")
             if self._run_dir(run_id).exists():
                 raise SupervisorError(
@@ -223,17 +226,7 @@ class EngineSupervisor:
                 raise SupervisorError("An engine process is already active.")
             if not self._reaped_event.is_set():
                 raise SupervisorError("The previous engine process has not exited.")
-            self._reset_for_spawn()
             self._spawn(run_id, argv, env, command_kind="resume", stdin=stdin)
-
-    def _reset_for_spawn(self) -> None:
-        if self._pty is not None:
-            self._pty.close()
-            self._pty = None
-        self._proc = None
-        self._pgid = None
-        self._exit_code = None
-        self._reaped_event = threading.Event()
 
     def _spawn(
         self,
@@ -245,11 +238,11 @@ class EngineSupervisor:
         stdin: StdinPolicy | None = None,
     ) -> None:
         policy = self._default_stdin if stdin is None else StdinPolicy(stdin)
+        structured = command_kind == "resume" and "--json" in argv
         master_fd, slave_fd = os.openpty()
         # Default stdin is deliberately not a TTY so a declared gate pauses
         # instead of prompting (S03). With ``PTY`` the slave is the child's
-        # stdin so a non-verdict gate prompts and stays alive; stdout and stderr
-        # always share the slave for normalized output.
+        # stdin so a non-verdict gate prompts and stays alive.
         stdin_fd = slave_fd if policy is StdinPolicy.PTY else os.open(os.devnull, os.O_RDONLY)
         child_env = dict(os.environ if env is None else env)
         child_env["SPECIFY_INIT_DIR"] = str(self.project_root)
@@ -260,7 +253,7 @@ class EngineSupervisor:
                 cwd=str(self.project_root),
                 env=child_env,
                 stdin=stdin_fd,
-                stdout=slave_fd,
+                stdout=subprocess.PIPE if structured else slave_fd,
                 stderr=slave_fd,
                 start_new_session=True,
                 close_fds=True,
@@ -274,6 +267,10 @@ class EngineSupervisor:
         os.close(slave_fd)
         if stdin_fd != slave_fd:
             os.close(stdin_fd)
+        self._reaped_event = threading.Event()
+        self._exit_code = None
+        self._stream_tail = ()
+        self._failure_detail = ""
         self._proc = proc
         self._run_id = run_id
         self._pgid = os.getpgid(proc.pid)
@@ -281,27 +278,29 @@ class EngineSupervisor:
         self._stdin_policy = policy
         if self._started_at is None:
             self._started_at = self._clock()
-        self._pty = PtySession(master_fd, self.normalizer.feed)
+        self._output = CommandOutput(self.normalizer, structured=structured)
+        self._pty = PtySession(master_fd, self._output.terminal, stdout=proc.stdout, on_stdout=self._output.stdout)
         self._pty.start()
         threading.Thread(target=self._reap, name="cockpit-reap", daemon=True).start()
 
     def _reap(self) -> None:
         proc = self._proc
-        command_kind = self._command_kind
         if proc is None:
             return
         code = proc.wait()
         with self._lock:
-            self._exit_code = code
-            self._last_reaped_command = command_kind
-            self._reaped_event.set()
-            # A reaped child is no longer signalable. Keep only its immutable
-            # exit evidence; live PID/PGID ownership ends under this lock.
+            # Stop signalling immediately; wait for output outside the ownership lock.
             self._proc = None
             self._pgid = None
-            if self._pty is not None:
-                self._pty.close()
-                self._pty = None
+            pty, self._pty = self._pty, None
+            output = self._output
+        stdout_complete = pty.finish() if pty is not None else False
+        stream_tail, detail = output.finish(stdout_complete=stdout_complete, failed=code != 0) if output else ((), "")
+        with self._lock:
+            self._exit_code = code
+            self._stream_tail = stream_tail
+            self._failure_detail = detail
+            self._reaped_event.set()
 
     def verify_live(self) -> bool:
         with self._lock:
@@ -349,6 +348,9 @@ class EngineSupervisor:
                 reaped=reaped,
                 aborting=self._abort_requested and not reaped,
                 stdin_pty=self._stdin_policy is StdinPolicy.PTY,
+                command=self._command_kind if reaped else None,
+                stream_tail=self._stream_tail,
+                failure_detail=self._failure_detail,
             )
 
     def _wait_until_reaped(self, timeout: float) -> bool:
@@ -403,5 +405,4 @@ class EngineSupervisor:
             self.abort()
         with self._lock:
             if self._pty is not None:
-                self._pty.close()
-                self._pty = None
+                self._pty.stop_reading()

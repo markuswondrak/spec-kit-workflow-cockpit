@@ -101,6 +101,25 @@ class FailureDetailTests(unittest.TestCase):
 
 
 class StreamFallbackTests(unittest.TestCase):
+    def test_no_readable_state_shows_only_a_bounded_normalized_diagnostic(self):
+        for state in (None, RunStateData()):
+            with self.subTest(state=state):
+                lines = ["obsolete"] + [""] * (STREAM_TAIL_LINES - 2)
+                lines.extend(("\x1b[31mInvalid project input\x1b[0m", "x" * 3000))
+                outcome = classify(state, stream_tail=lines)
+                self.assertIs(outcome.kind, OutcomeKind.FAILURE)
+                self.assertEqual(outcome.engine_status, "initializing")
+                self.assertEqual(outcome.detail_label, STREAM_DETAIL_LABEL)
+                self.assertTrue(outcome.detail.startswith("Invalid project input\n"))
+                self.assertLessEqual(len(outcome.detail), FAILURE_DETAIL_LIMIT + 1)
+                self.assertNotIn("\x1b", outcome.detail)
+
+    def test_no_state_without_output_keeps_the_generic_outcome(self):
+        outcome = classify(None, stream_tail=("", "  "))
+        self.assertEqual(outcome.detail, "The engine process exited without a terminal run state.")
+        self.assertEqual(outcome.detail_label, "")
+        self.assertIsNone(classify(None, read_only=True, stream_tail=("not owned",)))
+
     def _failed_command_state(self, **result):
         return RunStateData(
             status="failed",

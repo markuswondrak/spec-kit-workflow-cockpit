@@ -29,6 +29,13 @@ Cockpit may adopt an existing run only when all of the following hold:
 3. Cockpit can write and hold a durable ownership claim at `runs/<run_id>/.cockpit-owner.json`
    (owner identity, host, PID/PGID, process start time, timestamp). No live foreign owner may hold
    the run.
+4. The installed workflow owner passes the resume guard before Cockpit claims the run. A
+   disabled workflow or a missing, invalid, or symlinked cross-project owner keeps the run
+   view-only. A disabled entry includes `specify workflow enable <id>` guidance for the owning
+   project; an unavailable owner must be restored first. Legacy runs check their recorded
+   `workflow_id` against the local registry. Runs explicitly tracked as direct YAML have no
+   installed owner and bypass the registry check. Reading the registry does not re-resolve
+   the launch definition or mutate the registry.
 
 Ownership is proven by the claim file plus liveness evidence. A claim is live when its host differs
 from this host (cross-host shared storage cannot be probed safely) or when the recorded PID is alive
@@ -46,9 +53,8 @@ matching the existing gate semantics (ADR 0004, ADR 0009).
 
 - Cockpit can review, decide, and abort a paused run it did not start, without engine changes.
 - The single-owner guarantee is extended, not weakened: at most one live Cockpit owner holds a run.
-- Usable runs that cannot be adopted (such as currently running runs, completed runs, or runs held
-  by a live foreign owner) can be inspected in read-only mode without acquiring a claim or mutating
-  lifecycle state.
+- Usable runs that cannot be adopted (including those blocked by the resume guard) can be
+  inspected in read-only mode without acquiring a claim or mutating lifecycle state.
 - A crash leaves the claim behind, so the next adoption detects it and recovers without signalling.
 - Discovery reads are bounded (run count, state/workflow size, log window) so a large `runs/`
   directory cannot block the UI.
