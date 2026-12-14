@@ -84,16 +84,16 @@ class ReleaseAssetTests(unittest.TestCase):
         workflows = json.loads(read(catalog_dir / "workflow-catalog.json"))["workflows"]
         bundle = json.loads(read(catalog_dir / "bundle-catalog.json"))["bundles"]["spec-kit-extended-flow"]
 
-        self.assertEqual(extension["version"], "0.22.0")
+        self.assertEqual(extension["version"], "0.23.0")
         self.assertEqual(set(presets), {"spec-kit-extended-flow", "sub-agent-delegation", "analysis-report"})
-        self.assertTrue(all(item["version"] == "0.22.0" for item in presets.values()))
-        self.assertEqual(bundle["version"], "0.22.0")
+        self.assertTrue(all(item["version"] == "0.23.0" for item in presets.values()))
+        self.assertEqual(bundle["version"], "0.23.0")
         self.assertEqual(
             set(workflows),
             {"spec-kit-extended-flow", "spec-kit-feature-flow", "spec-kit-bugfix-flow", "spec-kit-quick-flow"},
         )
-        self.assertTrue(all(item["version"] == "0.22.0" for item in workflows.values()))
-        self.assertTrue(all("/v0.22.0/workflows/" in item["url"] for item in workflows.values()))
+        self.assertTrue(all(item["version"] == "0.23.0" for item in workflows.values()))
+        self.assertTrue(all("/v0.23.0/workflows/" in item["url"] for item in workflows.values()))
 
     def test_dogfood_models_use_fusion_and_terra(self):
         config = json.loads(read(ROOT / "model.config.json"))
