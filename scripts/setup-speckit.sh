@@ -152,6 +152,9 @@ fi
 echo "==> Disabling the Spec Kit git extension when present"
 (cd "$PROJECT_ROOT" && specify extension disable git >/dev/null 2>&1 || true)
 
+echo "==> Removing the default speckit workflow when present"
+(cd "$PROJECT_ROOT" && specify workflow remove speckit >/dev/null 2>&1 || true)
+
 if [ ! -f "$PROJECT_ROOT/.specify/workflows/steps/decision/step.yml" ]; then
     echo "==> Installing Decision Step 0.9.0 (confirmation required)"
     (cd "$PROJECT_ROOT" && specify workflow step add decision --from \
