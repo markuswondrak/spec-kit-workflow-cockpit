@@ -40,8 +40,8 @@ is used differently in code, the code wins for behavior; this file wins for inte
 | **Supervisor** | `EngineSupervisor`: the single owner and reaper of the engine process group. | Any long-running task. |
 | **Snapshot** | `RunSnapshot`: an immutable view published by the polling loop. | Persisted `state.json`. |
 | **Gate snapshot** | `GateSnapshot`: one declared gate projected for submission. | The persisted engine pause. |
-| **Feature File** | Any file under the declared feature directory, including files that predate Start. | A diff or run artifact. |
-| **Feature directory** | The path declared in `.specify/feature.json`. | `.specify/workflows/runs/<id>/`. |
+| **Feature File** | Any file strictly under the resolved declared feature directory (in-repo or declared external), including files that predate Start. | A diff or run artifact. |
+| **Feature directory** | The directory resolved from non-empty `SPECIFY_FEATURE_DIRECTORY` (taking precedence, including under `SPECIFY_FEATURE_NO_PERSIST`) or `feature_directory` in `.specify/feature.json`. | `.specify/workflows/runs/<id>/`. |
 | **Run file** | A persisted engine file: `state.json`, `inputs.json`, `log.jsonl`, `workflow.yml`. | Cockpit-owned persistence, which does not exist. |
 | **Engine Output** | The bounded, read-only `RichLog` fed from the supervisor. | `log.jsonl`, the complete source. |
 | **Runway** | The scrollable control-flow graph with runtime overlay. | A linear step list. |

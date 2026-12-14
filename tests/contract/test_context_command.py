@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tests.fixtures import run_trees as rt
 from workflow_cockpit.cli import main
+from workflow_cockpit.services.feature_review import SPECIFY_FEATURE_DIRECTORY_ENV
 
 
 def run_cli(*argv: str) -> tuple[int, str, str]:
@@ -118,6 +121,72 @@ class ContextCommandTests(unittest.TestCase):
         self.context()
         self.context("--file", "specs/demo/spec.md")
         self.assertEqual(before, rt.run_tree_hash(self.root))
+
+    def test_env_feature_directory_and_no_persist_round_trip(self):
+        rt.live_flat(self.root)
+        override = self.root / "specs" / "env-feature"
+        override.mkdir(parents=True)
+        (override / "spec.md").write_text("# Env Spec\n", encoding="utf-8")
+        with mock.patch.dict(
+            os.environ,
+            {
+                SPECIFY_FEATURE_DIRECTORY_ENV: "specs/env-feature",
+                "SPECIFY_FEATURE_NO_PERSIST": "1",
+            },
+            clear=False,
+        ):
+            code, envelope, _err = self.context("--file", "specs/env-feature/spec.md")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [entry["path"] for entry in envelope["feature_files"]["entries"]],
+            ["specs/env-feature/spec.md"],
+        )
+        self.assertEqual(envelope["file"]["path"], "specs/env-feature/spec.md")
+        self.assertEqual(envelope["file"]["content"], "# Env Spec\n")
+
+    def test_external_feature_directory_lists_and_reads_via_cli(self):
+        rt.live_flat(self.root)
+        with tempfile.TemporaryDirectory() as external_tmp:
+            external_dir = Path(external_tmp).resolve() / "ext-feature"
+            external_dir.mkdir()
+            spec = external_dir / "spec.md"
+            spec.write_text("# External\n", encoding="utf-8")
+            with mock.patch.dict(
+                os.environ,
+                {SPECIFY_FEATURE_DIRECTORY_ENV: str(external_dir)},
+                clear=False,
+            ):
+                code, envelope, _err = self.context()
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    [entry["path"] for entry in envelope["feature_files"]["entries"]],
+                    [spec.as_posix()],
+                )
+                code, file_envelope, _err = self.context("--file", spec.as_posix())
+                self.assertEqual(code, 0)
+                self.assertEqual(file_envelope["file"]["path"], spec.as_posix())
+                self.assertEqual(file_envelope["file"]["content"], "# External\n")
+
+                code, _bad, err = self.context("--file", "/etc/passwd")
+                self.assertEqual(code, 2)
+                self.assertIn("Feature Files index", err)
+
+    def test_in_repo_absolute_file_path_exits_zero_normalized(self):
+        rt.live_flat(self.root)
+        rt.write_feature_directory(self.root)
+        abs_spec = str((self.root / "specs" / "demo" / "spec.md").resolve())
+        code, envelope, _err = self.context("--file", abs_spec)
+        self.assertEqual(code, 0)
+        self.assertEqual(envelope["file"]["path"], "specs/demo/spec.md")
+
+    def test_traversal_and_outside_absolute_file_exit_two(self):
+        rt.live_flat(self.root)
+        rt.write_feature_directory(self.root)
+        for bad_path in ("../../etc/passwd", "/etc/passwd", "specs/demo/../../etc/passwd"):
+            with self.subTest(bad_path=bad_path):
+                code, _envelope, err = self.context("--file", bad_path)
+                self.assertEqual(code, 2)
+                self.assertIn("Feature Files index", err)
 
 
 if __name__ == "__main__":

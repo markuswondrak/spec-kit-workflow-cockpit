@@ -22,7 +22,11 @@ from typing import Any
 from .current_run_pointer import CurrentRunPointerReader, PointerState
 from .execution_tree import ExecutionTree
 from .execution_walk import find_node, timing_key
-from .feature_review import FeatureReviewService, resolve_feature_directory
+from .feature_review import (
+    SPECIFY_FEATURE_DIRECTORY_ENV,
+    FeatureReviewService,
+    resolve_feature_directory_info,
+)
 from .file_view_payloads import (
     KIND_MISSING,
     KIND_PARTIAL,
@@ -366,23 +370,19 @@ def build_envelope(
 def _read_named_file(root: Path, file_path: str, conditions: list[Condition]) -> dict[str, Any]:
     """Read one named Feature File, bounded; refuse anything outside the index."""
     if not file_path or "\x00" in file_path:
-        raise FileViewError("--file needs a project-relative Feature File path.")
-    if Path(file_path).is_absolute():
-        raise FileViewError("--file must be a project-relative path inside the Feature Files index.")
-    feature_dir = resolve_feature_directory(root)
-    if feature_dir is None:
-        raise FileViewError("No feature directory is declared in .specify/feature.json.")
+        raise FileViewError("--file needs a Feature File path.")
+    feature = resolve_feature_directory_info(root)
+    if feature is None:
+        raise FileViewError(
+            f"No feature directory is declared in {SPECIFY_FEATURE_DIRECTORY_ENV} "
+            "or .specify/feature.json."
+        )
     service = FeatureReviewService(root)
     resolved = service.resolve_path(file_path)
     if resolved is None:
-        raise FileViewError("--file escapes the project root.")
-    base = (root.resolve() / feature_dir).resolve()
-    try:
-        resolved.relative_to(base)
-    except ValueError as exc:
         raise FileViewError(
-            f"--file must be inside the declared Feature Files index ({feature_dir})."
-        ) from exc
+            f"--file must be inside the declared Feature Files index ({feature.canonical})."
+        )
     document = service.document(file_path)
     if document.error:
         conditions.append(Condition(source="file", kind=KIND_MISSING, detail=document.error))

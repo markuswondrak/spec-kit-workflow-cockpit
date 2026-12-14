@@ -116,7 +116,9 @@ class ContextIndexWriter:
             f"- Enabled overlays directory: `{overlays_dir}`",
             "- Current branch and commit: read Git in the worktree, for example",
             f"  `git -C {root} branch --show-current` and `git -C {root} rev-parse --short HEAD`.",
-            f"- Declared feature directory: read `feature_directory` from `{feature_json}`.",
+            "- Declared feature directory: use `SPECIFY_FEATURE_DIRECTORY` when non-empty "
+            "(including when `SPECIFY_FEATURE_NO_PERSIST` suppresses `.specify/feature.json`); "
+            f"otherwise read `feature_directory` from `{feature_json}`.",
             f"- Ownership claim: `{ownership_claim}` (Cockpit-owned owner identity and liveness).",
             "",
             "## Gate check before editing",

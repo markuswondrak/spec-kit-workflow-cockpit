@@ -32,7 +32,9 @@ Read the sources named in the index with read-only tools:
 - `log.jsonl` for the complete event log (`tail` it; do not load it all).
 - the workflow definition for declared steps, gates, and options.
 - Git in the worktree for the current branch and commit.
-- `.specify/feature.json` for the declared feature directory (read the file; the
+- `SPECIFY_FEATURE_DIRECTORY` when non-empty (including when
+  `SPECIFY_FEATURE_NO_PERSIST` suppresses `.specify/feature.json`), otherwise
+  `.specify/feature.json` for the declared feature directory (read it live; the
   index never copies the resolved path).
 - `.cockpit-owner.json` inside the run directory for the Cockpit owner identity
   and recorded liveness evidence (host, PID/PGID, process start time).
