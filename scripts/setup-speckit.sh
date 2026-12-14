@@ -79,7 +79,7 @@ import sys
 
 match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", sys.argv[1])
 if not match or tuple(map(int, match.groups())) < (1, 4, 0):
-    sys.exit("ERROR: Extended Flow 0.22.0 requires specify >= 1.4.0.")
+    sys.exit("ERROR: Extended Flow 0.23.0 requires specify >= 1.4.0.")
 PY
 
 if [ "$SOURCE" = "github" ]; then
@@ -178,16 +178,16 @@ if [ "$SOURCE" = "github" ]; then
     (cd "$PROJECT_ROOT" && specify bundle install spec-kit-extended-flow --refresh)
 
     if [ -e "$PROJECT_ROOT/.specify/workflows/functions/extendedflow" ]; then
-        grep -Eq '^version: *["'"'"']?0\.22\.0["'"'"']?$' \
+        grep -Eq '^version: *["'"'"']?0\.23\.0["'"'"']?$' \
             "$PROJECT_ROOT/.specify/workflows/functions/extendedflow/function.yml" || {
-            echo "ERROR: Existing Extended Flow functions are not version 0.22.0; inspect and replace them." >&2
+            echo "ERROR: Existing Extended Flow functions are not version 0.23.0; inspect and replace them." >&2
             exit 1
         }
-        echo "==> Extended Flow functions 0.22.0 already installed"
+        echo "==> Extended Flow functions 0.23.0 already installed"
     else
         echo "==> Installing the pinned Extended Flow workflow functions (confirmation required)"
         (cd "$PROJECT_ROOT" && specify workflow function add extendedflow --from \
-            https://github.com/markuswondrak/spec-kit-extended-flow/releases/download/v0.22.0/extendedflow-functions-0.22.0.zip)
+            https://github.com/markuswondrak/spec-kit-extended-flow/releases/download/v0.23.0/extendedflow-functions-0.23.0.zip)
     fi
 else
     if [[ "$FLOW_PATH" = /* ]]; then
