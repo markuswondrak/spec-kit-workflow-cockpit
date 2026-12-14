@@ -1,25 +1,25 @@
 {
   "schema_version": "1.0",
-  "updated_at": "2026-10-18T12:38:26Z",
+  "updated_at": "2026-12-13T16:44:52Z",
   "catalog_url": "https://raw.githubusercontent.com/markuswondrak/spec-kit-workflow-cockpit/main/catalog/bundle-catalog.json",
   "bundles": {
     "spec-kit-extended-flow": {
       "name": "Spec-Kit Extended Flow",
       "id": "spec-kit-extended-flow",
-      "version": "0.21.0",
+      "version": "0.22.0",
       "role": "developer",
       "description": "The released Extended Flow stack curated for Workflow Cockpit.",
       "author": "Markus Wondrak",
       "license": "MIT",
-      "download_url": "https://github.com/markuswondrak/spec-kit-extended-flow/releases/download/v0.21.0/spec-kit-extended-flow-bundle-0.21.0.zip",
+      "download_url": "https://github.com/markuswondrak/spec-kit-extended-flow/releases/download/v0.22.0/spec-kit-extended-flow-bundle-0.22.0.zip",
       "requires": {
-        "speckit_version": ">=0.11.2"
+        "speckit_version": ">=1.4.0"
       },
       "provides": {
         "extensions": 2,
-        "presets": 2,
+        "presets": 3,
         "steps": 0,
-        "workflows": 3
+        "workflows": 4
       },
       "tags": [
         "workflow-cockpit",
