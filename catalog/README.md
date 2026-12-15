@@ -19,7 +19,7 @@ so the installed preset, extension, and workflow definitions keep running the ol
    Update the versions asserted in `tests/docs/test_release_assets.py` in the same
    change, then run `python -m pytest tests/docs -q`.
 
-2. **Reinstall so `.specify/` matches the catalog.** Extended Flow 0.22.0 requires
+2. **Reinstall so `.specify/` matches the catalog.** Extended Flow 0.23.0 requires
    Spec Kit 1.4.0 or newer, the Copilot integration, and the separately installed
    `extendedflow` workflow functions. The function install prompts for trust in its
    executable package; review the source before confirming. The catalog registrations
@@ -48,7 +48,7 @@ so the installed preset, extension, and workflow definitions keep running the ol
    | `.specify/extensions/extendedflow/extension.yml` | new `version` |
    | `.specify/presets/.registry`, `.specify/bundle-records.json` | new `version`, recent `installed_at` |
    | `.specify/workflows/<flow>/workflow.yml` | matches the released definition |
-   | `specify workflow function list` | `extendedflow` 0.22.0 |
+   | `specify workflow function list` | `extendedflow` 0.23.0 |
 
 4. **Start a new Cockpit run.** Workflow definitions are copied into
    `.specify/workflows/<flow>/workflow.yml` at install time and frozen per run as a launch
