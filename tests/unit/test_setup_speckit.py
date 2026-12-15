@@ -80,6 +80,23 @@ class SetupSpecKitTests(unittest.TestCase):
         self.assertIn("Existing extension catalog registration differs", result.stderr)
         self.assertEqual(self.log.read_text().splitlines(), ["--version"])
 
+    def test_default_speckit_workflow_is_removed_during_setup(self):
+        self.fake_specify("1.5.0")
+        specify = self.root / ".specify"
+        (specify / "workflows" / "steps" / "decision").mkdir(parents=True)
+        (specify / "workflows" / "steps" / "decision" / "step.yml").write_text(
+            "  version: 0.9.0\n",
+            encoding="utf-8",
+        )
+        (specify / "workflows" / "functions" / "extendedflow").mkdir(parents=True)
+        (specify / "workflows" / "functions" / "extendedflow" / "function.yml").write_text(
+            "version: 0.23.0\n",
+            encoding="utf-8",
+        )
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("workflow remove speckit", self.log.read_text().splitlines())
+
 
 if __name__ == "__main__":
     unittest.main()
