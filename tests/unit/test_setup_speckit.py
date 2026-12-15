@@ -90,7 +90,7 @@ class SetupSpecKitTests(unittest.TestCase):
         )
         (specify / "workflows" / "functions" / "extendedflow").mkdir(parents=True)
         (specify / "workflows" / "functions" / "extendedflow" / "function.yml").write_text(
-            "version: 0.22.0\n",
+            "version: 0.23.0\n",
             encoding="utf-8",
         )
         result = self.run_setup()
