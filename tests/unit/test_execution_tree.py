@@ -140,5 +140,253 @@ class StructureTests(unittest.TestCase):
         self.assertTrue(call.handled_failure)
 
 
+def _gate_step(step_id: str, message: str = "Approve?", verdict_input: str = "approval") -> dict:
+    return {
+        "id": step_id,
+        "type": "gate",
+        "message": message,
+        "options": ["approve", "reject"],
+        "verdict_input": verdict_input,
+    }
+
+
+def _paused_gate_node(message: str = "Approve?") -> dict:
+    return {
+        "phase": "blocked",
+        "active": False,
+        "result": {
+            "type": "gate",
+            "status": "paused",
+            "output": {"message": message, "options": ["approve", "reject"], "choice": None},
+        },
+        "outcome": "paused",
+        "error": None,
+    }
+
+
+def _conditional_state(
+    root_steps: list[dict],
+    root_nodes: list[dict],
+    *,
+    current_step_id: str,
+    workflow_id: str = "routing",
+) -> dict:
+    return {
+        "run_id": "cond-1",
+        "workflow_id": workflow_id,
+        "status": "paused",
+        "current_step_id": current_step_id,
+        "execution": {
+            "version": 2,
+            "offset": 0,
+            "sequence": {
+                "source": yaml.safe_dump(root_steps, sort_keys=False),
+                "nodes": root_nodes,
+            },
+        },
+    }
+
+
+class ConditionalStructureTests(unittest.TestCase):
+    def test_nested_if_then_gate_parses_as_valid_tree(self):
+        gate = _gate_step("route-gate", "Confirm route?", "route_choice")
+        inner_if = {"id": "check-confidence", "type": "if", "condition": "{{ true }}", "then": [gate]}
+        outer_if = {"id": "auto-route", "type": "if", "condition": "{{ true }}", "then": [inner_if]}
+        state = _conditional_state(
+            [outer_if],
+            [
+                {
+                    "phase": "children",
+                    "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                    "children": [
+                        {
+                            "source": yaml.safe_dump([inner_if], sort_keys=False),
+                            "nodes": [
+                                {
+                                    "phase": "children",
+                                    "result": {
+                                        "type": "if",
+                                        "status": "completed",
+                                        "output": {"condition_result": True},
+                                    },
+                                    "children": [
+                                        {
+                                            "source": yaml.safe_dump([gate], sort_keys=False),
+                                            "nodes": [_paused_gate_node("Confirm route?")],
+                                        }
+                                    ],
+                                    "outcome": "paused",
+                                }
+                            ],
+                        }
+                    ],
+                    "outcome": "paused",
+                }
+            ],
+            current_step_id="route-gate",
+        )
+        tree = et.parse(state)
+        self.assertTrue(tree.structurally_valid)
+        self.assertIs(tree.resolution, Resolution.OK)
+        self.assertIsNotNone(tree.active)
+        self.assertEqual(tree.active.step_id, "route-gate")
+        self.assertEqual(tree.active.scope_path, ("auto-route", "check-confidence"))
+        self.assertEqual(tree.active.occurrence_path, (0, 0, 0, 0, 0))
+        self.assertTrue(tree.active.root_scope)
+
+    def test_if_else_branch_parses_as_valid_tree(self):
+        gate = _gate_step("else-gate", "Approve else?")
+        outer_if = {"id": "outer-if", "type": "if", "condition": "{{ false }}", "else": [gate]}
+        state = _conditional_state(
+            [outer_if],
+            [
+                {
+                    "phase": "children",
+                    "result": {"type": "if", "status": "completed", "output": {"condition_result": False}},
+                    "children": [
+                        {
+                            "source": yaml.safe_dump([gate], sort_keys=False),
+                            "nodes": [_paused_gate_node("Approve else?")],
+                        }
+                    ],
+                    "outcome": "paused",
+                }
+            ],
+            current_step_id="else-gate",
+        )
+        tree = et.parse(state)
+        self.assertTrue(tree.structurally_valid)
+        self.assertIs(tree.resolution, Resolution.OK)
+        self.assertEqual(tree.active.step_id, "else-gate")
+        self.assertEqual(tree.active.scope_path, ("outer-if",))
+
+    def test_switch_case_and_default_parse_as_valid_trees(self):
+        for matched_case, gate_id in (("fast", "case-gate"), ("__default__", "default-gate")):
+            with self.subTest(matched_case=matched_case):
+                gate = _gate_step(gate_id, f"Approve {matched_case}?")
+                sw = {
+                    "id": "route-switch",
+                    "type": "switch",
+                    "expression": "{{ inputs.mode }}",
+                    "cases": {"fast": [_gate_step("case-gate")]},
+                    "default": [_gate_step("default-gate")],
+                }
+                state = _conditional_state(
+                    [sw],
+                    [
+                        {
+                            "phase": "children",
+                            "result": {
+                                "type": "switch",
+                                "status": "completed",
+                                "output": {"matched_case": matched_case, "expression_value": "x"},
+                            },
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([gate], sort_keys=False),
+                                    "nodes": [_paused_gate_node(f"Approve {matched_case}?")],
+                                }
+                            ],
+                            "outcome": "paused",
+                        }
+                    ],
+                    current_step_id=gate_id,
+                )
+                tree = et.parse(state)
+                self.assertTrue(tree.structurally_valid)
+                self.assertIs(tree.resolution, Resolution.OK)
+                self.assertEqual(tree.active.step_id, gate_id)
+                self.assertEqual(tree.active.scope_path, ("route-switch",))
+
+    def test_if_containing_bound_workflow_call_parses_child_scope(self):
+        child_def = {
+            "workflow": {"id": "child-wf", "name": "Child", "version": "1.0.0"},
+            "steps": [
+                {"id": "child-step", "type": "shell", "run": "echo hi"},
+                _gate_step("child-gate", "Approve child?", "approval"),
+            ],
+        }
+        call_step = {
+            "id": "call-child",
+            "type": "workflow",
+            "workflow": "child-wf",
+            "input": {"approval": "{{ inputs.approval }}"},
+        }
+        if_step = {"id": "check-if", "type": "if", "condition": "{{ true }}", "then": [call_step]}
+        state = _conditional_state(
+            [if_step],
+            [
+                {
+                    "phase": "children",
+                    "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                    "children": [
+                        {
+                            "source": yaml.safe_dump([call_step], sort_keys=False),
+                            "nodes": [
+                                {
+                                    "phase": "blocked",
+                                    "binding": {
+                                        "workflow": "child-wf",
+                                        "definition": yaml.safe_dump(child_def, sort_keys=False),
+                                        "inputs": {"approval": ""},
+                                    },
+                                    "children": [
+                                        {
+                                            "nodes": [
+                                                {"phase": "done", "result": {"status": "completed"}},
+                                                _paused_gate_node("Approve child?"),
+                                            ]
+                                        }
+                                    ],
+                                    "result": {"type": "workflow", "status": "paused"},
+                                    "outcome": "paused",
+                                }
+                            ],
+                        }
+                    ],
+                    "outcome": "paused",
+                }
+            ],
+            current_step_id="child-gate",
+        )
+        tree = et.parse(state)
+        self.assertTrue(tree.structurally_valid)
+        self.assertIs(tree.resolution, Resolution.OK)
+        self.assertEqual(tree.active.step_id, "child-gate")
+        self.assertEqual(tree.active.workflow_id, "child-wf")
+        self.assertEqual(tree.active.scope_path, ("check-if", "call-child"))
+        self.assertEqual(tree.active.occurrence_path, (0, 0, 0, "workflow", 1))
+        self.assertFalse(tree.active.root_scope)
+
+    def test_malformed_conditional_children_are_invalid(self):
+        gate = _gate_step("g")
+        if_step = {"id": "check", "type": "if", "condition": "{{ true }}", "then": [gate]}
+        child_seq = {"source": yaml.safe_dump([gate], sort_keys=False), "nodes": [_paused_gate_node()]}
+        for bad_children in ([child_seq, child_seq], ["not-a-mapping"], [{"nodes": []}]):
+            with self.subTest(bad_children=bad_children):
+                state = _conditional_state(
+                    [if_step],
+                    [{"phase": "children", "children": bad_children}],
+                    current_step_id="g",
+                )
+                tree = et.parse(state)
+                self.assertFalse(tree.structurally_valid)
+                self.assertIs(tree.resolution, Resolution.UNRESOLVED)
+
+    def test_plain_step_with_unexpected_children_remains_invalid(self):
+        for step_type in ("shell", "gate"):
+            with self.subTest(step_type=step_type):
+                step = {"id": "plain", "type": step_type}
+                child = {"source": yaml.safe_dump([{"id": "x", "type": "shell"}]), "nodes": [{"phase": "done"}]}
+                state = _conditional_state(
+                    [step],
+                    [{"phase": "children", "children": [child]}],
+                    current_step_id="x",
+                )
+                tree = et.parse(state)
+                self.assertFalse(tree.structurally_valid)
+                self.assertIs(tree.resolution, Resolution.UNRESOLVED)
+
+
 if __name__ == "__main__":
     unittest.main()

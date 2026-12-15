@@ -14,7 +14,7 @@ Start validation. A run that is already bound uses
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -364,6 +364,30 @@ def _mark_unresolved(nodes: list[GraphNode], index: int, reason: str) -> None:
     nodes[index] = replace(nodes[index], target_resolved=False, target_error=reason)
 
 
+def _child_branch(step: StepNode) -> str | None:
+    """Derive the rendered branch label for a container step's child sequence."""
+    if step.kind in ("while", "do-while"):
+        return "body"
+    if step.kind == "fan-out":
+        return "each"
+    output = step.result.get("output") if isinstance(step.result, Mapping) else None
+    if not isinstance(output, Mapping):
+        return None
+    if step.kind == "if":
+        cond = output.get("condition_result")
+        if isinstance(cond, bool):
+            return "then" if cond else "else"
+        return None
+    if step.kind == "switch":
+        matched = output.get("matched_case")
+        if matched == "__default__":
+            return "default"
+        if isinstance(matched, str) and matched:
+            return matched
+        return None
+    return None
+
+
 def _sequence_steps(sequence: SequenceNode) -> Iterable[StepNode]:
     for step in sequence.steps:
         yield step
@@ -428,7 +452,7 @@ def graph_from_execution_tree(tree: ExecutionTree) -> ControlFlowGraph:
             )
             if step.children:
                 child = step.children[pick_child(step.children)]
-                child_branch = {"while": "body", "do-while": "body", "fan-out": "each"}.get(step.kind)
+                child_branch = _child_branch(step)
                 add_sequence(child, step.key, step.step_id, child_branch, depth + 1)
 
     add_sequence(tree.root, None, None, None, 0)
