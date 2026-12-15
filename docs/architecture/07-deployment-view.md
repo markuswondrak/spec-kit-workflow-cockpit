@@ -49,9 +49,9 @@ A run deploys nothing: the application reads and writes inside the target projec
 ## CI and platforms
 
 `.github/workflows/test.yml` runs on every push and pull request. Its test matrix runs
-`ruff check workflow_cockpit tests` and the full suite on `ubuntu-latest` and `macos-latest` for
-Python 3.10, 3.11, and 3.12. A dependent distribution job builds both artifacts and installs the
-wheel in a fresh virtual environment:
+`ruff check workflow_cockpit tests` and the full suite on `ubuntu-latest` for Python 3.10, 3.11,
+and 3.12, plus `macos-latest` on Python 3.12. A dependent distribution job builds both artifacts
+and installs the wheel in a fresh virtual environment:
 
 ```bash
 python -m pip install -e ".[test]"
