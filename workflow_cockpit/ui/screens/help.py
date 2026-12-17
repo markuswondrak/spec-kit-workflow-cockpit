@@ -36,8 +36,9 @@ class HelpScreen(ModalScreen):
             yield Static(
                 Text.assemble(
                     ("NAVIGATE\n", palette.hold),
-                    "j / k or arrows  Move in the Runway or review list\n",
-                    "Tab  Move between Runway and Focus\n",
+                    "Ctrl+P  Search available actions     z  Toggle output focus\n",
+                    "i  Inspect steps     Arrows  Navigate     Space  Fold / expand\n",
+                    "Tab  Move between controls     Esc  Back\n",
                     "s  Show state     g  Show paused gate     c  Show Feature Files\n",
                     "l  Cycle Engine Output at a gate (tail / split / full)\n",
                     "e  Collapse Engine Output        End  Output tail\n",

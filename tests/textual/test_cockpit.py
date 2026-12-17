@@ -13,7 +13,6 @@ from workflow_cockpit.session.lifecycle import STREAM_DETAIL_LABEL
 from workflow_cockpit.ui.screens.aborting import AbortingScreen
 from workflow_cockpit.ui.screens.cockpit import CockpitScreen
 from workflow_cockpit.ui.screens.confirm import ConfirmScreen
-from workflow_cockpit.ui.widgets import BounceIndicator
 
 
 def paused_gate(**kwargs) -> GateSnapshot:
@@ -40,6 +39,7 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             screen = self.app.screen
             self.assertIn("RUNNING", str(screen.query_one("#run-status").render()))
+            self.assertNotIn("RUNNING", str(screen.query_one("#view-label").render()))
             log = screen.query_one("#engine")
             self.assertGreater(len(log.lines), 0)
             self.assertTrue(screen.query_one("#overview").has_class("compact-summary"))
@@ -108,13 +108,13 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(session.aborted)
             self.assertIn("Abort this run?", str(self.app.screen.query_one("#confirm-heading").render()))
 
-    async def test_activity_indicator_tracks_live_state(self):
+    async def test_output_age_tracks_live_state(self):
         session = FakeSession(status="running")
         async with self.app.run_test(size=(120, 40)) as pilot:
             self.app.push_screen(CockpitScreen(session))
             await pilot.pause()
             activity = self.app.screen.query_one("#activity")
-            self.assertIsInstance(activity, BounceIndicator)
+            self.assertIn("Last output", str(activity.render()))
             self.assertTrue(activity.display)
             # A declared gate awaits a decision even though the raw status stays
             # running; output is not rolling, so the indicator hides.
@@ -328,7 +328,7 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(self.app.screen, CockpitScreen)
 
-    async def test_header_does_not_consume_half_the_screen(self):
+    async def test_header_uses_one_line_and_a_divider(self):
         app = StyledApp()
         session = FakeSession(status="failed")
         async with app.run_test(size=(120, 52)) as pilot:
@@ -336,7 +336,8 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             header = app.screen.query_one("#header")
             workspace = app.screen.query_one("#workspace")
-            self.assertEqual(header.region.height, 4)
+            self.assertEqual(header.region.height, 2)
+            self.assertIn("ef123456", str(header.query_one("#run-meta").render()))
             self.assertEqual(workspace.region.y, header.region.height)
 
     async def test_resume_key_confirms_and_calls_session_once(self):

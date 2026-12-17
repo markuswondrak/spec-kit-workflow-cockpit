@@ -75,11 +75,16 @@ Checkbox > .toggle--button { color: $signal; background: $raised; }
 #preflight-repair { color: $fog; }
 
 /* Cockpit */
-#header { height: 4; }
+#header { height: 2; padding: 0 2; background: $deck; border-bottom: solid $rail; }
+#header #brand, #header #style-field, #run-meta, #header #run-status { width: auto; height: 1; }
+#header #brand, #header #style-field, #run-meta { margin-right: 2; }
+#header #identity { width: 1fr; height: 1; padding: 0 2 0 0; border: none; text-wrap: nowrap; text-overflow: ellipsis; }
+.compact #header #brand, .medium #header #style-field { display: none; }
 #workspace { height: 1fr; }
-#runway { width: 36; padding: 1 1 0 1; border-right: solid $rail; }
-#workflow-name { text-style: bold; margin-bottom: 1; }
-#run-progress { height: 1; margin-bottom: 1; }
+#runway { width: 36; padding: 1 1 0 1; border-right: solid $rail; background: $deck; }
+.zoom #runway { display: none; }
+#workflow-name { max-height: 3; margin-bottom: 1; padding: 0 1; }
+#run-progress { height: 1; padding: 0 1; margin-bottom: 1; }
 #runway-graph { height: 1fr; }
 #runway-graph > .option-list--option-highlighted { background: transparent; }
 OptionList { background: transparent; border: none; padding: 0; }
@@ -87,16 +92,17 @@ OptionList > .option-list--option { padding: 0 1; }
 OptionList > .option-list--option-highlighted { background: $raised; color: $paper; }
 OptionList:focus > .option-list--option-highlighted { background: $selection; color: $paper; }
 #focus { width: 1fr; }
-#view-tabs { height: 2; border-bottom: solid $rail; padding: 0 2; }
-#view-label { width: 1fr; height: 1; }
-#review-status { width: auto; height: 1; color: $fog; text-align: right; }
+#view-tabs { height: 2; padding: 1 2 0 2; }
+#view-label { width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+#review-status { width: auto; max-width: 60%; height: 1; color: $fog; text-align: right; }
 #overview { height: 1fr; padding: 1 2; }
-#overview.compact-summary { height: 4; padding: 0 2; }
-#overview-content { margin-bottom: 1; }
+#overview.compact-summary { height: 2; padding: 0 2; }
 #overview.gate-summary { height: auto; max-height: 9; }
-#review-panel { display: none; height: 1fr; layout: vertical; }
+#review-panel { display: none; height: 1fr; layout: vertical; border-top: solid $rail; }
 #review-picker { height: auto; }
-#review-file-select { display: none; width: 1fr; }
+#review-file-select { display: none; width: 1fr; border: none; }
+#review-file-select SelectCurrent { border: none; background: $raised; }
+#review-file-select:focus SelectCurrent { background: $selection; }
 #review-filter { width: 42; border: none; background: $ink; height: 1; padding: 0 1; }
 #review-body { height: 1fr; }
 #review-index { width: 42; height: 1fr; border-right: solid $rail; }
@@ -107,7 +113,7 @@ OptionList:focus > .option-list--option-highlighted { background: $selection; co
 #review-markdown .link { color: $cold; text-style: underline; }
 #review-markdown MarkdownTable { border: solid $rail; }
 #decide-bar { display: none; height: auto; max-height: 10; border-top: solid $rail; padding: 0 2; }
-#decide-label { width: 9; height: 3; color: $fog; content-align: left middle; }
+#decide-label { width: 9; height: 3; color: $hold; text-style: bold; content-align: left middle; }
 #gate-decision { width: 1fr; height: auto; max-height: 10; }
 /* Symmetric padding makes each pill hug its label, so every label centres evenly. */
 #gate-decision > Button { width: auto; min-width: 6; padding: 0 1; margin-right: 2; }
@@ -120,18 +126,24 @@ OptionList:focus > .option-list--option-highlighted { background: $selection; co
 .medium #review-index { display: none; }
 .medium #review-file-select { display: block; }
 .medium #review-filter { width: 1fr; }
-#output { height: 5; border-top: solid $rail; background: $ink; }
+#output { height: 3; border-top: solid $rail; background: $ink; }
 #output.expanded { height: 45%; min-height: 6; }
 #output.full-canvas { height: 1fr; }
 #output-heading { height: 1; padding: 0 2; }
 #output-title { width: 1fr; }
-#activity { width: auto; height: 1; padding: 0 1; color: $signal; }
-#output-hint { width: auto; color: $fog; }
-#engine { padding: 0 2; background: $ink; color: $fog; height: 1fr; }
+#activity { width: auto; height: 1; color: $fog; }
+#engine { padding: 0 2; background: $ink; color: $paper 80%; height: 1fr; }
+#output.full-canvas #engine { margin-top: 1; }
 #command-rail { height: 2; border-top: solid $rail; background: $deck; padding: 0 1; }
-#commands { width: 1fr; height: 1; }
-#abort { width: auto; height: 1; padding: 0 1; color: $fog; background: transparent; }
-#abort:hover, #abort:focus { color: $fault; }
+#commands { width: 1fr; height: 1; text-wrap: nowrap; }
+#feedback { width: auto; height: 1; }
+CommandPalette > Vertical { max-width: 76; }
+CommandPalette Input { border: none; background: $deck; }
+StepInspector { align: center middle; background: $ink 80%; }
+#inspector { width: 80; height: 85%; background: $deck; padding: 1 2; border-top: heavy $cold; }
+#steps { height: 1fr; background: $deck; margin: 1 0; }
+#steps > .tree--cursor { background: $selection; text-style: bold; }
+#step-info { height: 6; border-top: solid $rail; padding-top: 1; }
 
 /* Compact and short terminals */
 .compact #workspace { layout: vertical; }
@@ -140,10 +152,8 @@ OptionList:focus > .option-list--option-highlighted { background: $selection; co
 .compact #workflow-name { width: 22; height: 3; content-align: left middle; }
 .compact #run-progress { display: none; }
 .compact #runway-graph { width: 1fr; height: 3; }
-.short #view-tabs { height: 1; }
-.short #output { height: 3; }
+.short #view-tabs { height: 1; padding-top: 0; }
 .short #output.expanded { height: 6; }
-.compact #output { height: 3; }
 .compact #output.expanded { height: 6; }
 
 /* Confirmation, abort, and help sheets */

@@ -11,10 +11,10 @@ from textual.widgets import Input, Static
 
 from ...services.context_index import SKILL_GUIDANCE
 from ...services.review import ReviewDocument
-from ...services.snapshot import OutcomeKind, RunSnapshot
+from ...services.snapshot import RunSnapshot
 from ..editor import default_editor_launcher, editor_environment
 from ..palette import palette
-from ..view_model import OutputCursor, default_focus_mode, format_elapsed, gate_decision, resume_decision
+from ..view_model import OutputCursor, active_call, current_key, default_focus_mode, format_elapsed, gate_decision
 from ..widgets import (
     TRUNCATION_MARKER,
     CommandRail,
@@ -31,21 +31,26 @@ from ..widgets import (
 )
 from .aborting import AbortingScreen
 from .base import AdaptiveScreen
+from .commands import CommandsMixin
 from .confirm import ConfirmScreen
 from .help import HelpScreen
 from .resume_mixin import ResumeMixin
 from .review_mixin import ReviewMixin
 from .run_poll_mixin import BRANCH_REFRESH_SECONDS, RunPollMixin
+from .summary import outcome_summary
 
 
-class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
+class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, AdaptiveScreen):
     ALLOW_SELECT = False
     BINDINGS = [
         Binding("x", "abort", "Abort"),
         Binding("r", "resume", "Resume"),
         Binding("q", "quit", "Exit"),
         Binding("l", "expand_output", "Output"),
-        Binding("e", "collapse_output", "Collapse", show=False),
+        Binding("e,escape", "collapse_output", "Back", show=False),
+        Binding("z", "zoom", "Focus output"),
+        Binding("i", "inspect_steps", "Inspect steps"),
+        Binding("ctrl+p", "commands", "Commands", priority=True),
         Binding("s", "state", "State"),
         Binding("g", "gate", "Gate", show=False),
         Binding("c", "changes", "Files", show=False),
@@ -67,8 +72,9 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         self._output_cursor = OutputCursor(EngineOutput.MAX_COPY_LINES)
         self._output_expanded = False
         self._held_mode: str | None = None
+        self._before_zoom: str | None = None
         self._focus_mode: str | None = None
-        self._last_default_mode: str | None = None
+        self._last_default: tuple | None = None
         self._selected_review_path: str | None = None
         self._filter = ""
         self._review_loaded = False
@@ -87,9 +93,8 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
             yield HeaderRail(id="header")
             with Horizontal(id="workspace"):
                 with Vertical(id="runway"):
-                    yield Static("01 / RUNWAY", classes="section-label")
-                    yield Static(id="workflow-name")
                     yield Static(id="run-progress")
+                    yield Static(id="workflow-name")
                     yield Runway(id="runway-graph")
                 with Vertical(id="focus"):
                     with Horizontal(id="view-tabs"):
@@ -132,13 +137,18 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
             return
         self.query_one(HeaderRail).update_snapshot(snapshot)
         definition = getattr(self.session, "definition", None)
-        if definition is not None:
-            self.query_one("#workflow-name", Static).update(Text.assemble((definition.name, palette.paper)))
         projection = snapshot.graph_projection
+        scope = active_call(projection) if projection else None
+        name = snapshot.workflow_name or (definition.name if definition else snapshot.workflow_id)
+        label = self.query_one("#workflow-name", Static)
+        label.update(Text(scope.display_scope_path if scope else name, style=palette.paper))
+        label.tooltip = Text(f"{name}\n{scope.display_scope_path}" if scope else name)
         self.query_one(Runway).update_projection(projection)
         done = sum(1 for node in projection.nodes if node.status == "completed") if projection else 0
         total = len(projection.nodes) if projection else len(definition.steps) if definition else 0
-        self.query_one("#run-progress", Static).update(Text.assemble((f"{done}/{total} complete", palette.fog)))
+        self.query_one("#run-progress", Static).update(
+            Text.assemble(("Runway   ", f"bold {palette.paper}"), (f"{done}/{total} done", palette.fog))
+        )
         self._maybe_load_review(snapshot)
         self._update_output(snapshot)
         self._update_focus(snapshot)
@@ -151,11 +161,13 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
     def _update_focus(self, snapshot) -> None:
         definition = getattr(self.session, "definition", None)
         default_mode = default_focus_mode(snapshot)
-        if default_mode != self._last_default_mode:
+        gate = snapshot.gate
+        default = (default_mode, (gate.scope_path, gate.runtime_step_id) if gate else None)
+        if default != self._last_default:
             self._held_mode = None
             self._output_expanded = False
             self._full_file = False
-            self._last_default_mode = default_mode
+            self._last_default = default
         mode = self._held_mode or default_mode
         self._focus_mode = mode
         self._set_focus_mode(mode)
@@ -179,12 +191,14 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         review = self.query_one("#review-panel")
         decide = self.query_one("#decide-bar")
         output = self.query_one(EngineOutput)
-        full = mode == "output"
+        full = mode in ("output", "zoom")
+        self.query_one("#run-status").display = mode != "outcome" or snapshot.stale
+        self.set_class(mode == "zoom", "zoom")
         output.display = True
         expanded = full or self._output_expanded
-        output.set_state(snapshot.status, expanded, full=full, awaiting=snapshot.awaiting_decision)
-        overview.display = mode != "changes"
-        overview.set_class(mode == "output", "compact-summary")
+        output.set_state(snapshot, expanded, full)
+        overview.display = mode not in ("changes", "zoom")
+        overview.set_class(full, "compact-summary")
         overview.set_class(mode == "gate", "gate-summary")
         review.display = mode in ("gate", "changes")
         # The decide bar follows the unified gate snapshot: selectable while
@@ -212,6 +226,7 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         self.query_one("#view-label", Static).update(Text.assemble(("STATE", f"bold {palette.paper}")))
         parts: list = [
             (f"{step_label}\n\n", f"bold {palette.paper}"),
+            (f"branch {snapshot.branch or 'unknown'}\n", palette.paper),
             (f"workflow {snapshot.workflow_name or snapshot.workflow_id}\n", palette.fog),
             (f"run {snapshot.run_id}\n", palette.cold),
             (f"status {snapshot.status}\n", palette.fog),
@@ -234,48 +249,31 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
         return []
 
     def _render_output_mode(self, snapshot, step_label) -> None:
-        self.query_one("#review-status", Static).update("")
-        self.query_one("#view-label", Static).update(Text.assemble(("OUTPUT / RUNNING", f"bold {palette.paper}")))
-        phase = "STARTING" if snapshot.status == "initializing" else "RUNNING"
-        attempt = self._attempt(snapshot, snapshot.current_step_id)
-        next_step = self._next_step(snapshot)
+        projection = snapshot.graph_projection
+        node = projection.by_key.get(current_key(projection)) if projection else None
+        meta = f"Attempt {node.attempts or 1}" if node else ""
+        if node and node.duration_seconds is not None:
+            meta += f"   Step {format_elapsed(node.duration_seconds)}"
+        self.query_one("#review-status", Static).update(Text(meta, palette.fog))
+        self.query_one("#view-label", Static).update(Text(step_label, style=f"bold {palette.paper}"))
+        next_step = "—" if snapshot.terminal else self._next_step(snapshot)
         self.query_one("#overview-content", Static).update(
-            Text.assemble(
-                (f"{phase}\n", palette.fog),
-                (
-                    f"NOW {step_label}  attempt {attempt}  {format_elapsed(snapshot.elapsed_seconds)}\n",
-                    f"bold {palette.cold}",
-                ),
-                (f"NEXT {next_step}\n", palette.fog),
-            )
+            Text.assemble(("Next  ", palette.fog), (next_step, palette.paper))
         )
 
     def _step_label(self, snapshot, definition) -> str:
         selected = snapshot.current_step_id
         projection = snapshot.graph_projection
         if projection is not None:
-            if projection.current_node_key is not None:
-                # A composed run's position is scope-qualified: a bare
-                # current_step_id can collide with a root step of the same id.
-                node = projection.graph.by_key.get(projection.current_node_key)
-                if node is not None:
-                    return node.label
-            elif selected:
-                node = projection.graph.by_id.get(selected)
-                if node is not None:
-                    return node.label
+            key = current_key(projection)
+            node = projection.graph.by_key.get(key) if key else projection.graph.by_id.get(selected)
+            if node is not None:
+                return node.label
         if definition is not None:
             for step in definition.steps:
                 if step.id == selected:
                     return step.label
         return selected or "—"
-
-    @staticmethod
-    def _attempt(snapshot, node_id: str | None) -> int:
-        if snapshot.graph_projection is None or node_id is None:
-            return 1
-        node = snapshot.graph_projection.by_id.get(node_id)
-        return node.attempts or 1 if node else 1
 
     @staticmethod
     def _next_step(snapshot) -> str:
@@ -286,61 +284,17 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
 
     def _render_outcome(self, snapshot) -> None:
         self.query_one("#review-status", Static).update("")
-        outcome = snapshot.outcome
-        if outcome.kind is OutcomeKind.SUCCESS:
-            marker, tone, heading = "[x]", palette.signal, "RUN COMPLETE"
-        elif outcome.kind is OutcomeKind.ABORT:
-            marker, tone, heading = "[/]", palette.fault, "RUN ABORTED"
-        else:
-            marker, tone, heading = "[X]", palette.fault, "RUN FAILED"
-        self.query_one("#view-label", Static).update(Text.assemble((f"{marker} {heading}", f"bold {tone}")))
-        detail = outcome.detail or ""
-        label = outcome.detail_label or ""
-        step = outcome.step_id or snapshot.current_step_id or "—"
-        engine = outcome.engine_status or snapshot.engine_status
-        segments: list[tuple[str, str]] = [
-            (f"{heading} {marker}\n\n", f"bold {tone}"),
-            (f"{step}\n", palette.paper),
-            (f"status {snapshot.status}   /   engine {engine}\n", palette.fog),
-        ]
-        if label:
-            segments.append((f"{label}\n", palette.fog))
-        segments.append(
-            (f"{detail}\n\n", tone if outcome.kind is not OutcomeKind.SUCCESS else palette.fog)
-        )
-        segments.append((self._resume_closing(snapshot), palette.paper))
-        self.query_one("#overview-content", Static).update(Text.assemble(*segments))
-        self._update_commands(snapshot)
+        heading, content = outcome_summary(snapshot, self._resume_closing(snapshot))
+        self.query_one("#view-label", Static).update(heading)
+        self.query_one("#overview-content", Static).update(content)
 
-    def _update_commands(self, snapshot) -> None:
-        rail = self.query_one(CommandRail)
-        stale = "STALE  /  " if snapshot.stale else ""
-        if snapshot.read_only:
-            if snapshot.terminal:
-                rail.set_actions(f"  {stale}enter / q  close     l  output", None)
-            elif snapshot.gate is not None:
-                rail.set_actions(f"  {stale}c  changes     s  state     l  output     q  quit", None)
-            else:
-                rail.set_actions(f"  {stale}l  output     ?  help     q  quit", None)
-            return
-        if snapshot.terminal:
-            resume = "r  resume     " if resume_decision(snapshot).available else ""
-            rail.set_actions(f"  {stale}{resume}enter  close     l  output", None)
-            return
-        decision = gate_decision(snapshot)
-        if decision.selectable:
-            digits = " ".join(str(index) for index in range(1, min(9, len(decision.options)) + 1))
-            rail.set_actions(
-                f"  {stale}{digits}  decide     c  changes     s  state     x  abort", "x  Abort run"
-            )
-        elif snapshot.gate is not None:
-            rail.set_actions(
-                f"  {stale}c  changes     s  state     l  output     x  abort run", "x  Abort run"
-            )
+    def action_zoom(self) -> None:
+        if self._held_mode == "zoom":
+            self._held_mode = self._before_zoom
         else:
-            rail.set_actions(
-                f"  {stale}l  output     x  abort run     ?  help", "x  Abort run"
-            )
+            self._before_zoom = self._held_mode
+            self._held_mode = "zoom"
+        self._update_focus(self._snapshot_now())
 
     def action_expand_output(self) -> None:
         snapshot = self._snapshot_now()
@@ -363,7 +317,7 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, AdaptiveScreen):
     def action_collapse_output(self) -> None:
         snapshot = self._snapshot_now()
         self._output_expanded = False
-        self._held_mode = "gate" if snapshot.gate is not None else None
+        self._held_mode = None
         self._update_focus(snapshot)
 
     def action_tail(self) -> None:

@@ -187,7 +187,7 @@ class NarrowRunwayTests(unittest.TestCase):
             RunStateData(status="running", current_step_id=None, step_results={}),
         )
         (row,) = render_runway(projection, width=NARROW_WIDTH)
-        self.assertTrue(row.text.startswith("[ ] assessment-gate"))
+        self.assertTrue(row.text.startswith("· assessment-gate"))
         self.assertIn("...", row.text)
         self.assertNotIn("long-name", row.text)
 
