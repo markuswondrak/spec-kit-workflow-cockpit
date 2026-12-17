@@ -2,9 +2,13 @@
 
 import unittest
 
+import yaml
+
 from tests.composition_support import coordinator, state_data
 from tests.fixtures import composition as fx
 from workflow_cockpit.engine.supervisor import ProcessCondition
+from workflow_cockpit.services.execution_tree import parse as parse_execution
+from workflow_cockpit.services.run_state import RunStateData
 from workflow_cockpit.services.snapshot import GateState
 
 
@@ -216,6 +220,191 @@ class ComposedGateTests(unittest.TestCase):
             state=state_data("loop-twice"), run_id="run-1", condition=condition(), gate_attempt=1
         )
         self.assertIsNone(snapshot)
+
+
+class ConditionalGateTests(unittest.TestCase):
+    @staticmethod
+    def _run_state(raw: dict) -> RunStateData:
+        return RunStateData(
+            status=raw["status"],
+            current_step_id=raw.get("current_step_id"),
+            execution=parse_execution(raw),
+        )
+
+    def test_nested_if_gate_is_ready_and_not_abort_only(self):
+        gate_step = {
+            "id": "route-gate",
+            "type": "gate",
+            "message": "Select route?",
+            "options": ["fast", "full"],
+            "verdict_input": "route_choice",
+        }
+        inner_if = {"id": "check-confidence", "type": "if", "condition": "{{ true }}", "then": [gate_step]}
+        outer_if = {"id": "auto-route", "type": "if", "condition": "{{ true }}", "then": [inner_if]}
+        raw = {
+            "run_id": "run-if",
+            "workflow_id": "extended-flow",
+            "status": "paused",
+            "current_step_id": "route-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([outer_if], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([inner_if], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "children",
+                                            "result": {
+                                                "type": "if",
+                                                "status": "completed",
+                                                "output": {"condition_result": True},
+                                            },
+                                            "children": [
+                                                {
+                                                    "source": yaml.safe_dump([gate_step], sort_keys=False),
+                                                    "nodes": [
+                                                        {
+                                                            "phase": "blocked",
+                                                            "result": {
+                                                                "type": "gate",
+                                                                "status": "paused",
+                                                                "output": {
+                                                                    "message": "Select route?",
+                                                                    "options": ["fast", "full"],
+                                                                    "choice": None,
+                                                                },
+                                                            },
+                                                            "outcome": "paused",
+                                                        }
+                                                    ],
+                                                }
+                                            ],
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        }
+                    ],
+                },
+            },
+        }
+        gate, supervisor = coordinator()
+        state = self._run_state(raw)
+        snapshot = gate.project(state=state, run_id="run-if", condition=condition(), gate_attempt=1)
+        self.assertEqual(snapshot.state, GateState.READY)
+        self.assertTrue(snapshot.selectable)
+        self.assertEqual(snapshot.display_scope_path, "auto-route > check-confidence > route-gate")
+        self.assertEqual(snapshot.root_input, "route_choice")
+        gate.submit(
+            choice="fast",
+            token=snapshot.token,
+            state=state,
+            run_id="run-if",
+            condition=condition(),
+            gate_attempt=1,
+        )
+        self.assertIn("route_choice=fast", supervisor.resume_calls[-1][1])
+
+    def test_if_wrapping_bound_workflow_call_traces_verdict_input(self):
+        child_def = {
+            "workflow": {"id": "child-wf", "name": "Child", "version": "1.0.0"},
+            "steps": [
+                {
+                    "id": "child-gate",
+                    "type": "gate",
+                    "message": "Approve child?",
+                    "options": ["approve", "reject"],
+                    "verdict_input": "child_verdict",
+                }
+            ],
+        }
+        call_step = {
+            "id": "call-child",
+            "type": "workflow",
+            "workflow": "child-wf",
+            "input": {"child_verdict": "{{ inputs.root_verdict }}"},
+        }
+        if_step = {"id": "check-if", "type": "if", "condition": "{{ true }}", "then": [call_step]}
+        raw = {
+            "run_id": "run-if-call",
+            "workflow_id": "parent-wf",
+            "status": "paused",
+            "current_step_id": "child-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([if_step], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([call_step], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "blocked",
+                                            "binding": {
+                                                "workflow": "child-wf",
+                                                "definition": yaml.safe_dump(child_def, sort_keys=False),
+                                                "inputs": {"child_verdict": ""},
+                                            },
+                                            "children": [
+                                                {
+                                                    "nodes": [
+                                                        {
+                                                            "phase": "blocked",
+                                                            "result": {
+                                                                "type": "gate",
+                                                                "status": "paused",
+                                                                "output": {
+                                                                    "message": "Approve child?",
+                                                                    "options": ["approve", "reject"],
+                                                                    "choice": None,
+                                                                },
+                                                            },
+                                                            "outcome": "paused",
+                                                        }
+                                                    ]
+                                                }
+                                            ],
+                                            "result": {"type": "workflow", "status": "paused"},
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        }
+                    ],
+                },
+            },
+        }
+        gate, supervisor = coordinator()
+        state = self._run_state(raw)
+        snapshot = gate.project(state=state, run_id="run-if-call", condition=condition(), gate_attempt=1)
+        self.assertEqual(snapshot.state, GateState.READY)
+        self.assertEqual(snapshot.display_scope_path, "check-if > call-child > child-gate")
+        self.assertEqual(snapshot.root_input, "root_verdict")
+        gate.submit(
+            choice="approve",
+            token=snapshot.token,
+            state=state,
+            run_id="run-if-call",
+            condition=condition(),
+            gate_attempt=1,
+        )
+        self.assertIn("root_verdict=approve", supervisor.resume_calls[-1][1])
 
 
 if __name__ == "__main__":

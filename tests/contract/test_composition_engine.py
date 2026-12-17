@@ -32,6 +32,7 @@ from workflow_cockpit.bootstrap.compatibility import (
 from workflow_cockpit.services.execution_tree import ExecutionTree
 from workflow_cockpit.services.graph import graph_from_execution_tree
 from workflow_cockpit.services.run_state import RunStateReader
+from workflow_cockpit.services.snapshot import GateState
 from workflow_cockpit.session.cockpit_session import CockpitSession
 from workflow_cockpit.session.dependencies import CockpitEnvironment
 
@@ -275,6 +276,150 @@ class CompositionContractTests(unittest.TestCase):
         self.session = CockpitSession(CockpitEnvironment(self.root, self.compatibility))
         self.session.select("fanout")
         self.assertIn("fan-out", self.session.compatibility_error)
+
+    def _install_workflow(self, definition: dict) -> str:
+        workflow_id = definition["workflow"]["id"]
+        workflows = self.root / ".specify" / "workflows"
+        path = workflows / workflow_id
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "workflow.yml").write_text(yaml.safe_dump(definition), encoding="utf-8")
+        registry_path = workflows / "workflow-registry.json"
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        registry["workflows"][workflow_id] = {
+            "name": definition["workflow"]["name"],
+            "version": definition["workflow"]["version"],
+            "enabled": True,
+        }
+        registry_path.write_text(json.dumps(registry), encoding="utf-8")
+        return workflow_id
+
+    def test_cockpit_matches_the_engine_for_if_and_switch_branches(self):
+        """Live engine runs paused inside if/switch branches parse cleanly and match status --json."""
+        if_workflow = {
+            "workflow": {"id": "if-branch", "name": "IfBranch", "version": "1.0.0"},
+            "inputs": {"flag": {"type": "string", "default": "yes"}, "approval": {"type": "string", "default": ""}},
+            "steps": [
+                {
+                    "id": "outer-if",
+                    "type": "if",
+                    "condition": "{{ inputs.flag == 'yes' }}",
+                    "then": [
+                        {
+                            "id": "inner-if",
+                            "type": "if",
+                            "condition": "{{ inputs.flag == 'yes' }}",
+                            "then": [
+                                {
+                                    "id": "then-gate",
+                                    "type": "gate",
+                                    "message": "Approve then?",
+                                    "options": ["approve", "reject"],
+                                    "verdict_input": "approval",
+                                }
+                            ],
+                        }
+                    ],
+                    "else": [
+                        {
+                            "id": "else-gate",
+                            "type": "gate",
+                            "message": "Approve else?",
+                            "options": ["approve", "reject"],
+                            "verdict_input": "approval",
+                        }
+                    ],
+                }
+            ],
+        }
+        switch_workflow = {
+            "workflow": {"id": "switch-branch", "name": "SwitchBranch", "version": "1.0.0"},
+            "inputs": {"mode": {"type": "string", "default": "a"}, "approval": {"type": "string", "default": ""}},
+            "steps": [
+                {
+                    "id": "route-switch",
+                    "type": "switch",
+                    "expression": "{{ inputs.mode }}",
+                    "cases": {
+                        "a": [
+                            {
+                                "id": "case-gate",
+                                "type": "gate",
+                                "message": "Approve case a?",
+                                "options": ["approve", "reject"],
+                                "verdict_input": "approval",
+                            }
+                        ]
+                    },
+                    "default": [
+                        {
+                            "id": "default-gate",
+                            "type": "gate",
+                            "message": "Approve default?",
+                            "options": ["approve", "reject"],
+                            "verdict_input": "approval",
+                        }
+                    ],
+                }
+            ],
+        }
+        if_call_workflow = {
+            "workflow": {"id": "if-call", "name": "IfCall", "version": "1.0.0"},
+            "inputs": {"flag": {"type": "string", "default": "yes"}, "approval": {"type": "string", "default": ""}},
+            "steps": [
+                {
+                    "id": "check-if",
+                    "type": "if",
+                    "condition": "{{ inputs.flag == 'yes' }}",
+                    "then": [
+                        {
+                            "id": "call-notes",
+                            "type": "workflow",
+                            "workflow": "notes",
+                            "input": {"approval": "{{ inputs.approval }}"},
+                        }
+                    ],
+                }
+            ],
+        }
+        for definition in (if_workflow, switch_workflow, if_call_workflow):
+            self._install_workflow(definition)
+
+        cases = [
+            ("if-then", "if-branch", {"flag": "yes", "approval": ""}, "then"),
+            ("if-else", "if-branch", {"flag": "no", "approval": ""}, "else"),
+            ("switch-case", "switch-branch", {"mode": "a", "approval": ""}, "a"),
+            ("switch-default", "switch-branch", {"mode": "z", "approval": ""}, "default"),
+            ("if-call", "if-call", {"flag": "yes", "approval": ""}, None),
+        ]
+        for label, workflow_id, inputs, expected_branch in cases:
+            with self.subTest(case=label):
+                if self.session is not None:
+                    self.session.close()
+                self.session = CockpitSession(CockpitEnvironment(self.root, self.compatibility))
+                self.session.select(workflow_id)
+                self.session.start(inputs)
+                snapshot = self._until_paused(self.session)
+                self.assertEqual(snapshot.status, "paused")
+
+                oracle = self._engine_status(self.session.run_id)
+                state = RunStateReader(self.root, self.session.run_id).read()
+                self.assertIsInstance(state.execution, ExecutionTree)
+                self.assertTrue(state.execution.structurally_valid)
+                active = state.execution.active
+                self.assertIsNotNone(active)
+                self.assertEqual(active.step_id, oracle["gate"]["step_id"])
+                self.assertEqual(
+                    fx.normalized_scope_path(active.scope_path),
+                    fx.normalized_scope_path(oracle["gate"].get("scope_path")),
+                )
+                self.assertEqual(active.qualified_id, oracle["current_step_id"])
+                self.assertIsNotNone(snapshot.gate)
+                self.assertEqual(snapshot.gate.state, GateState.READY)
+                self.assertEqual(snapshot.gate.message, oracle["gate"]["message"])
+                self.assertEqual(snapshot.gate.root_input, "approval")
+
+                graph = graph_from_execution_tree(state.execution)
+                self.assertEqual(graph.by_key[active.node_key].branch, expected_branch)
 
 
 if __name__ == "__main__":

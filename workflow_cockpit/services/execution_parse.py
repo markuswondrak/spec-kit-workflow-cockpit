@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from .execution_tree import (
+    CONDITIONAL_TYPES,
     FANOUT_TYPE,
     LOOP_TYPES,
     WORKFLOW_TYPE,
@@ -292,6 +293,22 @@ def _build_children(
                 first_steps = _child_step_configs(child_mapping, cache)
             built_iterations.append(built)
         return tuple(built_iterations), None
+
+    if kind in CONDITIONAL_TYPES:
+        if not children:
+            return (), None
+        if len(children) != 1 or not isinstance(children[0], Mapping):
+            raise TreeError("conditional children")
+        built = _build_sequence(
+            children[0],
+            workflow_id=workflow_id,
+            base_scope=scope_path,
+            base_occurrence=(*occurrence_path, 0),
+            enclosing=enclosing,
+            cache=cache,
+            root_scope=root_scope,
+        )
+        return (built,), None
 
     # A plain step with child sequences is not part of the persisted format.
     if children:

@@ -37,6 +37,9 @@ FANOUT_TYPE = "fan-out"
 #: Step type that runs another workflow as a private scope.
 WORKFLOW_TYPE = "workflow"
 
+#: Conditional step types whose taken branch is stored as one child sequence.
+CONDITIONAL_TYPES = frozenset({"if", "switch"})
+
 
 class Resolution(str, Enum):
     """Whether the persisted tree yields one trustworthy active position."""

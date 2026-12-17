@@ -8,9 +8,13 @@ re-implemented walk cannot drift silently without a live engine.
 
 import unittest
 
+import yaml
+
 from tests.fixtures import composition as fx
 from workflow_cockpit.services import execution_tree as et
 from workflow_cockpit.services import execution_walk as ew
+from workflow_cockpit.services.graph import graph_from_execution_tree
+from workflow_cockpit.services.projection import GraphProjector
 
 
 class OracleParityTests(unittest.TestCase):
@@ -143,6 +147,209 @@ class ActiveNodeTests(unittest.TestCase):
     def test_display_scope_path_joins_names(self):
         node = et.parse(fx.load_state("reference")).active
         self.assertEqual(ew.display_scope_path(node.display_scope_path), "review-release > review")
+
+
+class ConditionalWalkAndGraphTests(unittest.TestCase):
+    @staticmethod
+    def _paused_gate(message: str = "Approve?") -> dict:
+        return {
+            "phase": "blocked",
+            "result": {
+                "type": "gate",
+                "status": "paused",
+                "output": {"message": message, "options": ["approve", "reject"], "choice": None},
+            },
+            "outcome": "paused",
+        }
+
+    def test_nested_if_walk_ancestors_branch_labels_and_next_node(self):
+        gate = {"id": "route-gate", "type": "gate", "message": "Route?", "options": ["a", "b"]}
+        inner = {"id": "check-confidence", "type": "if", "condition": "{{ true }}", "then": [gate]}
+        outer = {"id": "auto-route", "type": "if", "condition": "{{ true }}", "then": [inner]}
+        finish = {"id": "finish", "type": "shell", "run": "echo done"}
+        state = {
+            "workflow_id": "extended-flow",
+            "status": "paused",
+            "current_step_id": "route-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([outer, finish], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([inner], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "children",
+                                            "result": {
+                                                "type": "if",
+                                                "status": "completed",
+                                                "output": {"condition_result": True},
+                                            },
+                                            "children": [
+                                                {
+                                                    "source": yaml.safe_dump([gate], sort_keys=False),
+                                                    "nodes": [self._paused_gate("Route?")],
+                                                }
+                                            ],
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        },
+                        {"phase": "pending"},
+                    ],
+                },
+            },
+        }
+        tree = et.parse(state)
+        active = tree.active
+        self.assertEqual(active.scope_path, ("auto-route", "check-confidence"))
+        self.assertEqual(active.enclosing_calls, ())
+        gate_node = ew.find_node(tree, active.scope_path, active.step_id)
+        self.assertEqual(
+            [parent.step_id for parent in ew.ancestors(tree, gate_node)],
+            ["auto-route", "check-confidence"],
+        )
+        self.assertEqual(ew.timing_key(gate_node), ("", (), "route-gate"))
+
+        graph = graph_from_execution_tree(tree)
+        self.assertEqual(graph.by_key[("auto-route", "check-confidence")].branch, "then")
+        self.assertEqual(graph.by_key[("auto-route", "check-confidence", "route-gate")].branch, "then")
+
+        projection = GraphProjector().project_tree(graph, tree, {})
+        self.assertEqual(projection.next_node_id, "finish")
+
+    def test_graph_branch_labels_for_if_else_and_switch(self):
+        gate = {"id": "g", "type": "gate", "message": "Ok?", "options": ["yes", "no"]}
+        cases = [
+            (
+                {"id": "c", "type": "if", "condition": "{{ false }}", "else": [gate]},
+                {"type": "if", "status": "completed", "output": {"condition_result": False}},
+                "else",
+            ),
+            (
+                {"id": "c", "type": "switch", "expression": "{{ x }}", "cases": {"fast": [gate]}},
+                {"type": "switch", "status": "completed", "output": {"matched_case": "fast"}},
+                "fast",
+            ),
+            (
+                {"id": "c", "type": "switch", "expression": "{{ x }}", "default": [gate]},
+                {"type": "switch", "status": "completed", "output": {"matched_case": "__default__"}},
+                "default",
+            ),
+        ]
+        for step_cfg, result, expected_branch in cases:
+            with self.subTest(expected_branch=expected_branch):
+                state = {
+                    "workflow_id": "wf",
+                    "status": "paused",
+                    "current_step_id": "g",
+                    "execution": {
+                        "version": 2,
+                        "offset": 0,
+                        "sequence": {
+                            "source": yaml.safe_dump([step_cfg], sort_keys=False),
+                            "nodes": [
+                                {
+                                    "phase": "children",
+                                    "result": result,
+                                    "children": [
+                                        {
+                                            "source": yaml.safe_dump([gate], sort_keys=False),
+                                            "nodes": [self._paused_gate("Ok?")],
+                                        }
+                                    ],
+                                    "outcome": "paused",
+                                }
+                            ],
+                        },
+                    },
+                }
+                graph = graph_from_execution_tree(et.parse(state))
+                self.assertEqual(graph.by_key[("c", "g")].branch, expected_branch)
+
+    def test_workflow_call_inside_if_reports_enclosing_call_and_timing_key(self):
+        child_def = {
+            "workflow": {"id": "child-wf", "name": "Child", "version": "1.0.0"},
+            "steps": [
+                {"id": "child-step", "type": "shell", "run": "echo hi"},
+                {
+                    "id": "child-gate",
+                    "type": "gate",
+                    "message": "Approve?",
+                    "options": ["approve", "reject"],
+                    "verdict_input": "approval",
+                },
+            ],
+        }
+        call_step = {
+            "id": "call-child",
+            "type": "workflow",
+            "workflow": "child-wf",
+            "input": {"approval": "{{ inputs.approval }}"},
+        }
+        if_step = {"id": "check-if", "type": "if", "condition": "{{ true }}", "then": [call_step]}
+        state = {
+            "workflow_id": "parent-wf",
+            "status": "paused",
+            "current_step_id": "child-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([if_step], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([call_step], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "blocked",
+                                            "binding": {
+                                                "workflow": "child-wf",
+                                                "definition": yaml.safe_dump(child_def, sort_keys=False),
+                                                "inputs": {"approval": ""},
+                                            },
+                                            "children": [
+                                                {
+                                                    "nodes": [
+                                                        {"phase": "done", "result": {"status": "completed"}},
+                                                        self._paused_gate("Approve?"),
+                                                    ]
+                                                }
+                                            ],
+                                            "result": {"type": "workflow", "status": "paused"},
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        }
+                    ],
+                },
+            },
+        }
+        tree = et.parse(state)
+        active = tree.active
+        self.assertEqual(active.enclosing_calls, ("call-child",))
+        gate_node = ew.find_node(tree, active.scope_path, active.step_id)
+        self.assertEqual([c.step_id for c in ew.enclosing_calls(tree, gate_node)], ["call-child"])
+        self.assertEqual(
+            ew.timing_key(gate_node),
+            ("child-wf", (0, 0, 0, "workflow", 1), "child-gate"),
+        )
 
 
 if __name__ == "__main__":
