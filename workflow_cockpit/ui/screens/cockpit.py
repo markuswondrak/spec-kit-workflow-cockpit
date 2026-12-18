@@ -47,7 +47,8 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, Adapt
         Binding("r", "resume", "Resume"),
         Binding("q", "quit", "Exit"),
         Binding("l", "expand_output", "Output"),
-        Binding("e,escape", "collapse_output", "Back", show=False),
+        Binding("e", "collapse_output", "Back", show=False),
+        Binding("escape", "back", "Back", show=False),
         Binding("z", "zoom", "Focus output"),
         Binding("i", "inspect_steps", "Inspect steps"),
         Binding("ctrl+p", "commands", "Commands", priority=True),
@@ -307,12 +308,18 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, Adapt
                 self._held_mode = "output"
             else:
                 self._output_expanded = False
-                self._held_mode = "gate"
+                self._held_mode = None
         else:
             self._output_expanded = True
             self._held_mode = "output"
         self._update_focus(snapshot)
         self.query_one(EngineOutput).log().scroll_end(animate=False)
+
+    def action_back(self) -> None:
+        if isinstance(self.focused, Input):
+            self.set_focus(None)
+            return
+        self.action_collapse_output()
 
     def action_collapse_output(self) -> None:
         snapshot = self._snapshot_now()

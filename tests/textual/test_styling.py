@@ -68,7 +68,9 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
         resolved = resolve_style(project_with_integration("claude"))
 
         def check(app):
-            rendered = str(app.screen.query_one("#style-field").render())
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            rendered = str(field.render())
             self.assertIn("STYLE", rendered)
             self.assertIn(resolved.display_name, rendered)
             self.assertNotIn("FALLBACK", rendered)
@@ -80,7 +82,9 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resolved.is_fallback)
 
         def check(app):
-            rendered = str(app.screen.query_one("#style-field").render())
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            rendered = str(field.render())
             self.assertIn("Cockpit", rendered)
             self.assertIn("FALLBACK", rendered)
             self.assertEqual(app.get_css_variables()["ink"], resolved.template.tokens["ink"])
@@ -93,7 +97,9 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resolved.is_fallback)
 
         def check(app):
-            self.assertIn("FALLBACK", str(app.screen.query_one("#style-field").render()))
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            self.assertIn("FALLBACK", str(field.render()))
 
         await self._with_cockpit(resolved, check)
 
@@ -101,8 +107,10 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
         resolved = resolve_style(project_with_integration("claude"), override="opencode")
 
         def check(app):
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
             self.assertEqual(app.get_css_variables()["ink"], resolved.template.tokens["ink"])
-            self.assertIn("OpenCode", str(app.screen.query_one("#style-field").render()))
+            self.assertIn("OpenCode", str(field.render()))
 
         await self._with_cockpit(resolved, check)
 
@@ -111,11 +119,38 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolved.name, "cockpit")
 
         def check(app):
-            rendered = str(app.screen.query_one("#style-field").render())
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            rendered = str(field.render())
             self.assertIn("Cockpit", rendered)
             self.assertIn("FALLBACK", rendered)
 
         await self._with_cockpit(resolved, check)
+
+    async def test_style_field_visibility_and_single_line_header_across_viewports(self):
+        normal = resolve_style(project_with_integration("claude"))
+        fallback = resolve_style(project_with_integration("mystery"))
+        cases = (
+            (normal, (88, 36), False),
+            (normal, (120, 40), True),
+            (normal, (144, 46), True),
+            (fallback, (88, 36), True),
+            (fallback, (120, 40), True),
+            (fallback, (144, 46), True),
+        )
+        for resolved, size, expected_display in cases:
+            with self.subTest(fallback=resolved.is_fallback, size=size):
+                app = StyleApp(resolved)
+                async with app.run_test(size=size) as pilot:
+                    app.push_screen(CockpitScreen(FakeSession(status="running")))
+                    await pilot.pause()
+                    header = app.screen.query_one("#header")
+                    field = header.query_one("#style-field")
+                    self.assertEqual(field.display, expected_display)
+                    self.assertEqual(field.has_class("fallback"), resolved.is_fallback)
+                    self.assertEqual(header.region.height, 2)
+                    if expected_display:
+                        self.assertEqual(field.region.height, 1)
 
 
 class ScreenStyleNoteTests(unittest.IsolatedAsyncioTestCase):

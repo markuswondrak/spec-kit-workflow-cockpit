@@ -54,7 +54,13 @@ class CommandsMixin:
     def _palette_choice(self, token, choice) -> None:
         snapshot = self._snapshot_now()
         gate = snapshot.gate
-        if not snapshot.read_only and gate and gate.token == token and choice in gate.options:
+        if (
+            not snapshot.read_only
+            and not snapshot.terminal
+            and gate
+            and gate.token == token
+            and choice in gate.options
+        ):
             self._confirm_choice(choice)
 
     def _update_commands(self, snapshot) -> None:
@@ -81,8 +87,7 @@ class CommandsMixin:
         if snapshot.graph_projection and snapshot.graph_projection.nodes:
             actions.append(("i", "Steps"))
         actions.append(("Ctrl+P", "Commands"))
-        if self.size.width >= 112:
-            actions.append(("?", "Help"))
+        actions.append(("?", "Help"))
         if snapshot.terminal:
             actions.append(("Enter", "Close"))
         elif snapshot.read_only:

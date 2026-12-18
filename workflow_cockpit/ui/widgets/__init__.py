@@ -17,7 +17,7 @@ from textual.widgets.option_list import Option
 from ...services.snapshot import RunSnapshot
 from ..palette import palette
 from ..theme import active_style
-from ..view_model import current_key, format_elapsed, render_runway, state_grammar
+from ..view_model import current_key, format_elapsed, header_status, render_runway, state_grammar
 from .gate import GateDecisionBar
 from .indicator import BounceIndicator
 from .review import FeatureFileList, FeatureFileSelect, MarkdownDocumentView, ReviewDocumentView
@@ -74,7 +74,7 @@ class HeaderRail(Horizontal):
         yield Static(id="run-status")
 
     def update_snapshot(self, snapshot: RunSnapshot) -> None:
-        status = "awaiting" if snapshot.awaiting_decision and snapshot.gate.selectable else snapshot.status
+        status = header_status(snapshot)
         _, word = state_grammar(status)
         tone = self_tone(status)
         if snapshot.stale:
@@ -87,7 +87,7 @@ class HeaderRail(Horizontal):
         identity.update(
             Text.assemble(("branch ", palette.fog), (branch, palette.paper), overflow="ellipsis", no_wrap=True)
         )
-        run = snapshot.run_id[-8:] or "—"
+        run = snapshot.abbreviated_run_id or "—"
         parts = [
             ("run ", palette.fog),
             (run, palette.paper),
@@ -107,14 +107,12 @@ class HeaderRail(Horizontal):
         """Show the resolved template name, marking a fallback non-fatally."""
         style = active_style()
         label = style.display_name or style.name
+        field = self.query_one("#style-field", Static)
+        field.set_class(style.is_fallback, "fallback")
         if style.is_fallback:
-            self.query_one("#style-field", Static).update(
-                _text(("STYLE ", palette.fog), (f"{label} / FALLBACK", palette.hold))
-            )
+            field.update(_text(("STYLE ", palette.fog), (f"{label} / FALLBACK", palette.hold)))
         else:
-            self.query_one("#style-field", Static).update(
-                _text(("STYLE ", palette.fog), (label, palette.paper))
-            )
+            field.update(_text(("STYLE ", palette.fog), (label, palette.paper)))
 
 
 def self_tone(status: str) -> str:
@@ -243,7 +241,7 @@ class EngineOutput(Vertical):
 
     def _write(self, lines: list[str]) -> None:
         log = self.log()
-        width = max(1, log.size.width - 1) if log.size.width else None
+        width = log.scrollable_content_region.width or None
         if width:
             # Ignore older lines that cannot fit even before word wrapping.
             remaining = self.MAX_COPY_LINES
@@ -313,6 +311,10 @@ class CommandRail(Horizontal):
         yield Static(id="commands")
         yield Static(id="feedback")
 
+    def on_resize(self) -> None:
+        if self._shortcuts:
+            self._render_actions()
+
     def set_actions(self, actions: list[tuple[str, str]]) -> None:
         self._shortcuts = actions
         self._render_actions()
@@ -320,7 +322,7 @@ class CommandRail(Horizontal):
     def _render_actions(self) -> None:
         commands = Text(no_wrap=True)
         visible = dict(self._shortcuts)
-        available = self.size.width - cell_len(self._feedback)
+        available = self.content_size.width - (cell_len(self._feedback) + 2 if self._feedback else 0)
         for optional in ("?", "i", "y", "/", "End", "l"):
             if sum(len(key) + len(label) + 5 for key, label in visible.items()) <= available:
                 break

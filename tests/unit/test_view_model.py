@@ -1,15 +1,18 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from workflow_cockpit.services.graph import WorkflowDefinitionParser
+from workflow_cockpit.services.graph import ControlFlowGraph, GraphNode, WorkflowDefinitionParser
 from workflow_cockpit.services.log_aggregator import StepTiming
-from workflow_cockpit.services.projection import GraphProjector
+from workflow_cockpit.services.projection import GraphProjection, GraphProjector, NodeState
 from workflow_cockpit.services.run_state import RunStateData
-from workflow_cockpit.services.snapshot import GateSnapshot, GateState, RunSnapshot
+from workflow_cockpit.services.snapshot import GateSnapshot, GateState, Outcome, OutcomeKind, RunSnapshot
+from workflow_cockpit.ui.screens.summary import outcome_summary
 from workflow_cockpit.ui.view_model import (
     GATE_BUTTON_LIMIT,
     gate_affordance,
     gate_decision,
+    header_fields,
+    header_status,
     render_runway,
     resume_decision,
 )
@@ -349,6 +352,120 @@ class ResumeDecisionTests(unittest.TestCase):
         self.assertEqual(decision.step_id, "review")
         self.assertEqual(decision.step_label, "review")
         self.assertFalse(decision.nested)
+
+
+class HeaderAndNarrowTagTests(unittest.TestCase):
+    def test_abbreviated_run_id_uses_unique_suffix(self):
+        snapshot = RunSnapshot(run_id="cockpit-abcdef123456")
+        self.assertEqual(snapshot.abbreviated_run_id, "ef123456")
+        self.assertEqual(header_fields(snapshot)["run"], "ef123456")
+
+    def test_header_status_keeps_awaiting_for_unverified_and_blocked_gates(self):
+        for state in (GateState.READY, GateState.UNVERIFIED, GateState.BLOCKED):
+            with self.subTest(state=state):
+                snapshot = RunSnapshot(run_id="cockpit-1", status="running", gate=gate(state=state, token=None))
+                self.assertEqual(header_status(snapshot), "awaiting")
+                self.assertEqual(header_fields(snapshot)["word"], "AWAITING DECISION")
+        submitted = RunSnapshot(
+            run_id="cockpit-1", status="running", gate=gate(state=GateState.SUBMITTED, token=None)
+        )
+        self.assertEqual(header_status(submitted), "running")
+        self.assertEqual(header_fields(submitted)["word"], "RUNNING")
+
+    def test_narrow_runway_drops_whole_meta_tags_instead_of_mid_word_clipping(self):
+        nodes = (
+            GraphNode(
+                "dyn", "dyn", "workflow", None, None, 0, 0,
+                scope_path=("dyn",), is_call=True, target_resolved=False,
+            ),
+            GraphNode("sub", "sub", "workflow", None, None, 0, 1, scope_path=("sub",), is_call=True, target="child"),
+            GraphNode("rev", "rev", "gate", None, None, 0, 2, gate=True, scope_path=("rev",)),
+        )
+        proj = GraphProjection(
+            graph=ControlFlowGraph(nodes=nodes, edges=()),
+            nodes=(
+                NodeState(id="dyn", key=("dyn",), status="pending"),
+                NodeState(id="sub", key=("sub",), status="failed", handled=True, attempts=2),
+                NodeState(id="rev", key=("rev",), status="paused", attempts=2),
+            ),
+        )
+        for width in (12, 14, 16):
+            with self.subTest(width=width):
+                rows = {row.id: row.text for row in render_runway(proj, width=width)}
+                for text in rows.values():
+                    self.assertLessEqual(len(text), width)
+                self.assertNotIn("unre", rows["dyn"].replace("unresolved", ""))
+                self.assertNotIn("han", rows["sub"].replace("handled", ""))
+                self.assertNotIn("ga", rows["rev"].replace("gate", ""))
+
+
+class OutcomeSummaryTests(unittest.TestCase):
+    def test_success_outcome_reports_counts_and_top_three_non_call_steps(self):
+        nodes = (
+            GraphNode(
+                "parent-call", "parent-call", "workflow", None, None, 0, 0,
+                scope_path=("parent-call",), is_call=True, target="child",
+            ),
+            GraphNode("fast", "fast", "command", None, None, 0, 1, scope_path=("fast",)),
+            GraphNode(
+                "slowest", "slowest", "command", "parent-call", None, 1, 2,
+                scope_path=("parent-call", "slowest"), parent_key=("parent-call",),
+            ),
+            GraphNode("second", "second", "command", None, None, 0, 3, scope_path=("second",)),
+            GraphNode("third", "third", "command", None, None, 0, 4, scope_path=("third",)),
+            GraphNode("skipped", "skipped", "command", None, None, 0, 5, scope_path=("skipped",)),
+        )
+        proj = GraphProjection(
+            graph=ControlFlowGraph(nodes=nodes, edges=()),
+            nodes=(
+                NodeState(id="parent-call", key=("parent-call",), status="completed", duration_seconds=120.0),
+                NodeState(id="fast", key=("fast",), status="completed", duration_seconds=5.0),
+                NodeState(id="slowest", key=("parent-call", "slowest"), status="completed", duration_seconds=45.0),
+                NodeState(id="second", key=("second",), status="completed", duration_seconds=30.0),
+                NodeState(id="third", key=("third",), status="completed", duration_seconds=15.0),
+                NodeState(id="skipped", key=("skipped",), status="skipped"),
+            ),
+        )
+        snapshot = RunSnapshot(
+            run_id="cockpit-1",
+            status="completed",
+            engine_status="completed",
+            outcome=Outcome(kind=OutcomeKind.SUCCESS, step_id="third", engine_status="completed"),
+            graph_projection=proj,
+        )
+        heading, content = outcome_summary(snapshot, "Press Enter to close.")
+        rendered = content.plain
+        self.assertEqual(heading.plain, "✓ RUN COMPLETE")
+        self.assertIn("5 completed   1 skipped", rendered)
+        self.assertIn("Longest steps", rendered)
+        self.assertIn("00:45   parent-call > slowest", rendered)
+        self.assertIn("00:30   second", rendered)
+        self.assertIn("00:15   third", rendered)
+        self.assertNotIn("02:00", rendered)
+        self.assertNotIn("00:05", rendered)
+        self.assertLess(rendered.index("00:45"), rendered.index("00:30"))
+        self.assertLess(rendered.index("00:30"), rendered.index("00:15"))
+        self.assertIn("Press Enter to close.", rendered)
+
+    def test_abort_outcome_renders_heading_detail_and_closing(self):
+        snapshot = RunSnapshot(
+            run_id="cockpit-1",
+            status="aborted",
+            engine_status="aborted",
+            outcome=Outcome(
+                kind=OutcomeKind.ABORT,
+                step_id="review",
+                engine_status="aborted",
+                detail="Interrupted by operator.",
+            ),
+        )
+        heading, content = outcome_summary(snapshot, "Press Enter to exit.")
+        self.assertEqual(heading.plain, "/ RUN ABORTED")
+        self.assertIn("review", content.plain)
+        self.assertIn("engine aborted", content.plain)
+        self.assertIn("Interrupted by operator.", content.plain)
+        self.assertNotIn("Longest steps", content.plain)
+        self.assertIn("Press Enter to exit.", content.plain)
 
 
 if __name__ == "__main__":

@@ -397,7 +397,11 @@ def render_runway(projection: GraphProjection | None, *, width: int = 36) -> lis
         # past `width`.
         if len(prefix) + len(tail) + 10 > width:
             prefix = ""
-        tail = tail[:max(0, width - len(prefix) - 6)]
+        max_tail = max(0, width - len(prefix) - 6)
+        kept = list(meta)
+        while kept and len("  " + " ".join(kept)) > max_tail:
+            kept.pop()
+        tail = ("  " + " ".join(kept)) if kept else ""
         fixed = len(prefix) + len(marker) + 1 + len(tail)
         duration_width = len(duration) + 1 if duration else 0
         if duration and fixed + duration_width + 8 > width:
@@ -423,9 +427,14 @@ def render_runway(projection: GraphProjection | None, *, width: int = 36) -> lis
     return rows
 
 
+def header_status(snapshot: RunSnapshot) -> str:
+    if snapshot.awaiting_decision and snapshot.gate is not None and snapshot.gate.state is not GateState.SUBMITTED:
+        return "awaiting"
+    return snapshot.status
+
+
 def header_fields(snapshot: RunSnapshot) -> dict[str, str]:
-    status = "awaiting" if snapshot.awaiting_decision else snapshot.status
-    _symbol, word = state_grammar(status)
+    _symbol, word = state_grammar(header_status(snapshot))
     return {
         "word": word,
         "branch": snapshot.branch or "unknown",

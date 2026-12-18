@@ -2,15 +2,20 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from rich.cells import cell_len
 from textual.command import CommandPalette
 
 from tests.composition_support import composed_snapshot
 from tests.support import FakeSession, StyledApp
 from tests.textual.test_review_display import ready_gate
 from tests.textual.test_runway_scopes import SnapshotSession
+from workflow_cockpit.services.review import FeatureFile, ReviewSnapshot
+from workflow_cockpit.services.snapshot import GateState
 from workflow_cockpit.ui.screens.cockpit import CockpitScreen
 from workflow_cockpit.ui.screens.confirm import ConfirmScreen
 from workflow_cockpit.ui.screens.inspector import StepInspector
+from workflow_cockpit.ui.view_model import current_key
+from workflow_cockpit.ui.widgets import CommandRail
 
 
 class RunApp(StyledApp):
@@ -123,3 +128,169 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIs(app.screen, screen)
             self.assertEqual(session.decisions, [])
+
+    async def test_inspector_populates_details_when_first_step_is_active(self):
+        app = RunApp()
+        session = FakeSession(status="running")
+        session.current_step_id = "prepare"
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.push_screen(CockpitScreen(session))
+            await pilot.pause()
+            await pilot.press("i")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, StepInspector)
+            detail = str(app.screen.query_one("#step-details").render())
+            self.assertIn("prepare", detail)
+            self.assertIn("running", detail)
+
+    async def test_inspector_populates_details_when_run_is_completed(self):
+        app = RunApp()
+        session = FakeSession(status="success")
+        session.current_step_id = None
+        snapshot = session.snapshot()
+        self.assertEqual(current_key(snapshot.graph_projection), ())
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.push_screen(CockpitScreen(SnapshotSession(snapshot)))
+            await pilot.pause()
+            await pilot.press("i")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, StepInspector)
+            detail = str(app.screen.query_one("#step-details").render())
+            self.assertIn("prepare", detail)
+            self.assertIn("completed", detail)
+
+    async def test_escape_blurs_review_filter_before_leaving_gate_or_changes(self):
+        app = RunApp()
+        session = FakeSession(status="paused")
+        session.gate = ready_gate()
+        session.review = ReviewSnapshot(
+            feature_dir="specs/demo",
+            files=(FeatureFile(path="a.txt"), FeatureFile(path="b.txt")),
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = CockpitScreen(session)
+            app.push_screen(screen)
+            await pilot.pause()
+            # Gate mode: Escape blurs #review-filter without collapsing output; second Escape collapses.
+            await pilot.press("l", "slash")
+            await pilot.pause()
+            self.assertEqual(screen.focused.id, "review-filter")
+            self.assertTrue(screen.query_one("#output").has_class("expanded"))
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsNone(screen.focused)
+            self.assertEqual(screen._focus_mode, "gate")
+            self.assertTrue(screen.query_one("#output").has_class("expanded"))
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertFalse(screen.query_one("#output").has_class("expanded"))
+            # Changes mode: first Escape blurs #review-filter while staying in Feature Files.
+            await pilot.press("c", "slash", "b")
+            await pilot.pause()
+            self.assertEqual(screen._focus_mode, "changes")
+            self.assertEqual(screen.focused.id, "review-filter")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsNone(screen.focused)
+            self.assertEqual(screen._focus_mode, "changes")
+            self.assertEqual(screen.query_one("#review-filter").value, "b")
+            # Second Escape leaves changes mode back to default gate mode.
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertEqual(screen._focus_mode, "gate")
+            # Unfocused 'e' returns to default mode directly.
+            await pilot.press("c", "e")
+            await pilot.pause()
+            self.assertEqual(screen._focus_mode, "gate")
+
+    async def test_header_shows_awaiting_decision_for_faulted_interactive_gates(self):
+        for state, expected in (
+            (GateState.UNVERIFIED, "AWAITING DECISION"),
+            (GateState.BLOCKED, "AWAITING DECISION"),
+            (GateState.SUBMITTED, "RUNNING"),
+        ):
+            with self.subTest(state=state):
+                app = RunApp()
+                session = FakeSession(status="running")
+                session.gate = replace(ready_gate(), state=state, token=None)
+                async with app.run_test(size=(120, 40)) as pilot:
+                    app.push_screen(CockpitScreen(session))
+                    await pilot.pause()
+                    rendered = str(app.screen.query_one("#run-status").render())
+                    self.assertEqual(rendered, expected)
+
+    async def test_third_output_toggle_at_gate_clears_held_mode_for_palette(self):
+        app = RunApp()
+        session = FakeSession(status="paused")
+        session.gate = ready_gate()
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = CockpitScreen(session)
+            app.push_screen(screen)
+            await pilot.pause()
+            await pilot.press("l", "l", "l")
+            await pilot.pause()
+            self.assertEqual(screen._focus_mode, "gate")
+            self.assertIsNone(screen._held_mode)
+            self.assertFalse(screen._output_expanded)
+            seen = []
+            with patch.object(app, "search_commands", side_effect=lambda cmds, **_: seen.extend(cmds)):
+                screen.action_commands()
+            self.assertNotIn("Return to run", [label for label, _, _ in seen])
+
+    async def test_palette_choice_refuses_after_run_becomes_terminal(self):
+        app = RunApp()
+        session = FakeSession(status="paused")
+        session.gate = ready_gate()
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = CockpitScreen(session)
+            app.push_screen(screen)
+            await pilot.pause()
+            await pilot.press("ctrl+p", *"approve")
+            await pilot.pause()
+            session.status = "success"
+            screen._refresh()
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIs(app.screen, screen)
+            self.assertEqual(session.decisions, [])
+
+    async def test_command_rail_prunes_optional_shortcuts_on_resize_and_feedback(self):
+        app = RunApp()
+        session = FakeSession(status="running")
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = CockpitScreen(session)
+            app.push_screen(screen)
+            await pilot.pause()
+            rail = screen.query_one(CommandRail)
+            wide_text = str(rail.query_one("#commands").render())
+            self.assertIn("Help", wide_text)
+            self.assertIn("Steps", wide_text)
+            self.assertIn("Abort run", wide_text)
+
+            await pilot.resize_terminal(88, 36)
+            await pilot.pause()
+            narrow_text = str(rail.query_one("#commands").render())
+            self.assertLessEqual(cell_len(narrow_text), rail.content_size.width)
+            self.assertNotIn("Help", narrow_text)
+            self.assertIn("Commands", narrow_text)
+            self.assertIn("Abort run", narrow_text)
+
+            feedback = "Engine output copied"
+            rail.set_feedback(feedback)
+            await pilot.pause()
+            with_feedback = str(rail.query_one("#commands").render())
+            self.assertIn(feedback, str(rail.query_one("#feedback").render()))
+            self.assertLessEqual(
+                cell_len(with_feedback) + cell_len(feedback) + 2,
+                rail.content_size.width,
+            )
+            self.assertNotIn("Steps", with_feedback)
+            self.assertIn("Abort run", with_feedback)
+
+            rail.set_feedback("")
+            await pilot.resize_terminal(140, 40)
+            await pilot.pause()
+            restored = str(rail.query_one("#commands").render())
+            self.assertIn("Steps", restored)
+            self.assertIn("Help", restored)

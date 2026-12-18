@@ -50,12 +50,13 @@ class StepInspector(ModalScreen):
             )
         tree.root.expand()
         tree.focus()
-        if self._current in branches:
-            self.call_after_refresh(tree.move_cursor, branches[self._current])
+        initial = self._current if self._current in branches else next(iter(branches), None)
+        if initial is not None:
+            self._show_details(initial)
+            self.call_after_refresh(tree.move_cursor, branches[initial])
 
-    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
-        key = event.node.data
-        if key is None:
+    def _show_details(self, key) -> None:
+        if key is None or key not in self._steps:
             return
         node, state = self._steps[key], self._step_states[key]
         duration = format_elapsed(state.duration_seconds) if state.duration_seconds is not None else "—"
@@ -69,3 +70,6 @@ class StepInspector(ModalScreen):
             parts.append("\nTarget: " + (node.target if node.target_resolved else "not yet resolved"))
         self.query_one("#step-details", Static).update(parts)
         self.query_one("#step-info", VerticalScroll).scroll_home(animate=False)
+
+    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
+        self._show_details(event.node.data)
