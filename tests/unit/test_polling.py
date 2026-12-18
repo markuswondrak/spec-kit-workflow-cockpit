@@ -1,4 +1,5 @@
 import unittest
+from threading import Event, Thread
 
 from tests.support import FakeSession
 from workflow_cockpit.session.polling import PollingLoop
@@ -34,6 +35,60 @@ class PollingTests(unittest.TestCase):
         self.assertTrue(loop.pending)
         loop.produce()
         self.assertFalse(loop.pending)
+
+    def test_terminal_readiness_is_published_on_next_cadence_without_overlap(self):
+        clock = Clock()
+        reader_pending = Event()
+        reader_released = Event()
+        poll_started = Event()
+
+        class DrainingSession(FakeSession):
+            def __init__(self):
+                super().__init__(status="running")
+                self.calls = 0
+
+            def snapshot(self):
+                self.calls += 1
+                if reader_pending.is_set():
+                    poll_started.set()
+                    if not reader_released.wait(2):
+                        raise TimeoutError("reader did not drain")
+                return super().snapshot()
+
+        session = DrainingSession()
+        loop = PollingLoop(session, interval=0.25, clock=clock)
+        self.assertEqual(loop.produce().status, "running")
+        clock.value = 0.25
+        reader_pending.set()
+        self.assertTrue(loop.begin())
+        worker = Thread(target=loop.produce)
+        worker.start()
+        try:
+            self.assertTrue(poll_started.wait(1), "poll did not reach the pending reader")
+            clock.value = 0.50
+            self.assertFalse(loop.begin(force=True))
+            self.assertEqual(session.calls, 2)
+            self.assertEqual(loop.last_snapshot.status, "running")
+
+            session.status = "failed"
+            session.outcome_label = "engine output (last lines):"
+            session.outcome_detail = "final diagnostic"
+            ready_at = clock.value
+            reader_released.set()
+            worker.join(1)
+            self.assertFalse(worker.is_alive(), "poll did not finish after reader drain")
+            self.assertEqual(loop.last_snapshot.outcome.detail, "final diagnostic")
+            self.assertFalse(loop.pending)
+
+            clock.value = ready_at + 0.25
+            self.assertTrue(loop.begin())
+            published = loop.produce()
+            self.assertTrue(published.terminal)
+            self.assertEqual(published.outcome.detail_label, "engine output (last lines):")
+            self.assertLess(clock.value - ready_at, 0.5)
+        finally:
+            reader_released.set()
+            worker.join(2)
 
     def test_begin_respects_the_cadence(self):
         clock = Clock()

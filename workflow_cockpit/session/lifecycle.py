@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from ..engine.command_output import STREAM_TAIL_LINES
-from ..engine.normalizer import clean_output
+from ..engine.normalizer import clean_output, has_visible_text
 from ..engine.supervisor import EngineSupervisor, ProcessCondition
 from ..services.definition import (
     WorkflowDefinition,
@@ -48,35 +49,75 @@ def _bounded(text: str) -> str:
     return trimmed[:FAILURE_DETAIL_LIMIT].rstrip() + "…"
 
 
-def _stream_excerpt(stream_tail: Sequence[str]) -> str:
-    """Return a bounded suffix of engine-stream lines."""
-    return _bounded(clean_output("\n".join(stream_tail[-STREAM_TAIL_LINES:])))
+def _stream_excerpt(stream_tail: Sequence[str], *, truncated: bool = False) -> str:
+    """Return a bounded newest-lines suffix of engine-stream lines."""
+    lines = [part for raw in stream_tail for part in clean_output(raw).split("\n")]
+    while lines and not has_visible_text(lines[-1]):
+        lines.pop()
+    while lines and not has_visible_text(lines[0]):
+        lines.pop(0)
+    if not lines:
+        return ""
+    line_omitted = truncated or len(lines) > STREAM_TAIL_LINES
+    excerpt = "\n".join(lines[-STREAM_TAIL_LINES:]).strip()
+    if not has_visible_text(excerpt):
+        return ""
+    if line_omitted or len(excerpt) > FAILURE_DETAIL_LIMIT:
+        marker = "… "
+        excerpt = excerpt[-(FAILURE_DETAIL_LIMIT - len(marker)) :]
+        if not has_visible_text(excerpt):
+            return ""
+        return marker + excerpt
+    return excerpt
+
+
+def _captured_output(result: dict[str, Any]) -> str:
+    output = result.get("output")
+    if not isinstance(output, dict):
+        return ""
+    for key in ("stderr", "stdout"):
+        value = output.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def requires_final_stream(state: RunStateData | None, persisted: str) -> bool:
+    """Whether final engine-stream evidence is eligible for this persisted failure."""
+    if state is None or persisted != "failed":
+        return False
+    result = state.current_result()
+    return bool(
+        result
+        and result.get("type") in ("command", "integration")
+        and not _captured_output(result)
+    )
 
 
 def _failure_source(
     state: RunStateData | None,
     persisted: str,
     stream_tail: Sequence[str],
+    *,
+    stream_tail_truncated: bool = False,
 ) -> tuple[str, str]:
     """Select the failure detail and its label from captured output or the stream.
 
     Prefers the step's captured ``stderr``, then ``stdout`` (authoritative).
-    When a step result exists but captured no output (a dispatched
-    ``command``/``integration`` step), a bounded excerpt of the live engine
-    stream is used before the step or top-level ``error``; without a step result
-    the persisted error is kept. Falls back to the generic persisted-status
-    message. The second value is a label marking a stream excerpt; it is empty
-    for captured output.
+    A failed ``command``/``integration`` result without capture may use confirmed
+    final stream evidence before persisted errors. Other results keep their
+    persisted detail.
     """
     result = state.current_result() if state is not None else None
     if result is not None:
-        output = result.get("output")
-        if isinstance(output, dict):
-            for key in ("stderr", "stdout"):
-                value = output.get(key)
-                if isinstance(value, str) and value.strip():
-                    return _bounded(value), ""
-        excerpt = _stream_excerpt(stream_tail)
+        captured = _captured_output(result)
+        if captured:
+            return _bounded(captured), ""
+        excerpt = (
+            _stream_excerpt(stream_tail, truncated=stream_tail_truncated)
+            if requires_final_stream(state, persisted)
+            else ""
+        )
         if excerpt:
             return excerpt, STREAM_DETAIL_LABEL
         step_error = result.get("error")
@@ -91,9 +132,13 @@ def _failure_detail(
     state: RunStateData | None,
     persisted: str,
     stream_tail: Sequence[str] = (),
+    *,
+    stream_tail_truncated: bool = False,
 ) -> str:
     """Derive the failure detail from captured output or the live engine stream."""
-    detail, _label = _failure_source(state, persisted, stream_tail)
+    detail, _label = _failure_source(
+        state, persisted, stream_tail, stream_tail_truncated=stream_tail_truncated
+    )
     return detail
 
 
@@ -101,9 +146,13 @@ def _failure_outcome(
     state: RunStateData | None,
     persisted: str,
     stream_tail: Sequence[str],
+    *,
+    stream_tail_truncated: bool = False,
 ) -> Outcome:
     """Build the FAILURE outcome with its detail and source label."""
-    detail, label = _failure_source(state, persisted, stream_tail)
+    detail, label = _failure_source(
+        state, persisted, stream_tail, stream_tail_truncated=stream_tail_truncated
+    )
     return Outcome(
         kind=OutcomeKind.FAILURE,
         detail=detail,
@@ -154,7 +203,9 @@ def resume_failure(condition: ProcessCondition, persisted: str) -> str:
         message += "; the persisted gate remains paused"
     elif persisted == "failed":
         message += "; the run remains failed"
-    detail = _bounded(condition.failure_detail) or _stream_excerpt(condition.stream_tail)
+    detail = _bounded(condition.failure_detail) or _stream_excerpt(
+        condition.stream_tail, truncated=condition.stream_tail_truncated
+    )
     return f"{message}. {detail}" if detail else f"{message}."
 
 
@@ -180,6 +231,8 @@ def classify_outcome(
     owned_process: bool = True,
     read_only: bool = False,
     stream_tail: Sequence[str] = (),
+    stream_tail_truncated: bool = False,
+    output_drained: bool = True,
 ) -> Outcome | None:
     """Classify the run outcome from persisted state and process condition.
 
@@ -213,12 +266,22 @@ def classify_outcome(
     if persisted == "completed":
         return Outcome(kind=OutcomeKind.SUCCESS, engine_status=persisted)
     if persisted in ("failed", "aborted"):
-        return _failure_outcome(state, persisted, stream_tail)
+        eligible_stream = stream_tail if owned_process and output_drained else ()
+        return _failure_outcome(
+            state,
+            persisted,
+            eligible_stream,
+            stream_tail_truncated=stream_tail_truncated if eligible_stream else False,
+        )
     if persisted == "paused":
         return None
     if not owned_process:
         return None
-    excerpt = _stream_excerpt(stream_tail) if state is None or persisted == "initializing" else ""
+    excerpt = (
+        _stream_excerpt(stream_tail, truncated=stream_tail_truncated)
+        if state is None or persisted == "initializing"
+        else ""
+    )
     return Outcome(
         kind=OutcomeKind.FAILURE,
         detail=excerpt or "The engine process exited without a terminal run state.",

@@ -1,11 +1,15 @@
+import os
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tests.support import requires_posix
-from workflow_cockpit.engine.pty_session import WriteOutcome
+from tests.support import requires_posix, requires_pty
+from workflow_cockpit.engine.pty_session import PtySession, WriteOutcome
 from workflow_cockpit.engine.supervisor import (
     EngineSupervisor,
     StdinPolicy,
@@ -109,6 +113,62 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(evidence.failure_detail, "")
         self.assertEqual(evidence.stream_tail, ())
         self.assertIn("old reason", supervisor.output_lines)
+
+    def test_failed_resume_spawn_does_not_wedge_supervisor_or_clear_outcome(self):
+        supervisor = EngineSupervisor(Path(sys.executable), self.root)
+        supervisor.start("run-1", [sys.executable, "-c", "print('first error'); raise SystemExit(1)"])
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+        before = supervisor.condition()
+        self.assertEqual(before.exit_code, 1)
+        self.assertEqual(before.stream_tail, ("first error",))
+        self.assertTrue(before.output_drained)
+
+        supervisor._spawner = mock.Mock(side_effect=OSError("spawn failed"))
+        with self.assertRaises(OSError):
+            supervisor.resume("run-1", [sys.executable, "-c", "print('unreachable')"])
+
+        after_error = supervisor.condition()
+        self.assertTrue(after_error.reaped)
+        self.assertEqual(after_error.exit_code, 1)
+        self.assertEqual(after_error.stream_tail, ("first error",))
+        self.assertTrue(after_error.output_drained)
+
+        supervisor._spawner = subprocess.Popen
+        supervisor.resume("run-1", [sys.executable, "-c", "print('second ok')"])
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+        recovered = supervisor.condition()
+        self.assertEqual(recovered.exit_code, 0)
+        self.assertEqual(recovered.stream_tail, ("second ok",))
+        self.assertTrue(recovered.output_drained)
+
+    @requires_pty
+    def test_pty_session_close_is_idempotent_and_closes_master_fd_once(self):
+        master_fd, slave_fd = os.openpty()
+        os.close(slave_fd)
+        pty = PtySession(master_fd, lambda _chunk: None)
+        pty.start()
+        real_close = os.close
+        closed_fds: list[int] = []
+
+        def tracked_close(fd: int) -> None:
+            closed_fds.append(fd)
+            real_close(fd)
+
+        barrier = threading.Barrier(2)
+
+        def close_from_thread() -> None:
+            barrier.wait()
+            pty.close()
+
+        with mock.patch("workflow_cockpit.engine.pty_session.os.close", side_effect=tracked_close):
+            threads = [threading.Thread(target=close_from_thread) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(5)
+            pty.close()
+
+        self.assertEqual(closed_fds, [master_fd])
 
     def test_resume_rejected_while_live(self):
         supervisor = EngineSupervisor(Path(sys.executable), self.root)

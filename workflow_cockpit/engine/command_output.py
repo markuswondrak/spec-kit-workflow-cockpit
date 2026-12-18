@@ -5,11 +5,21 @@ from __future__ import annotations
 import json
 from collections import deque
 from collections.abc import Sequence
+from dataclasses import dataclass
 
-from .normalizer import OutputNormalizer, clean_output
+from .normalizer import OutputNormalizer, clean_output, has_visible_text
 
 STREAM_TAIL_LINES = 20
 MAX_JSON_REPLY_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class CommandOutputResult:
+    """Final bounded output evidence for one spawned command."""
+
+    stream_tail: tuple[str, ...] = ()
+    truncated: bool = False
+    failure_detail: str = ""
 
 
 class CommandOutput:
@@ -18,6 +28,9 @@ class CommandOutput:
         self._terminal = OutputNormalizer(max_lines=STREAM_TAIL_LINES)
         self._stdout = OutputNormalizer(max_lines=STREAM_TAIL_LINES) if structured else None
         self._tail: deque[str] = deque(maxlen=STREAM_TAIL_LINES)
+        self._pending_blanks: deque[str] = deque(maxlen=STREAM_TAIL_LINES)
+        self._pending_blanks_dropped = False
+        self._tail_truncated = False
         self._json_reply = bytearray()
 
     @property
@@ -35,10 +48,32 @@ class CommandOutput:
         self._append(self._stdout.feed(data))
 
     def _append(self, lines: Sequence[str]) -> None:
+        if not lines:
+            return
         self.history.append_lines(lines)
-        self._tail.extend(lines)
+        for line in lines:
+            self._record_tail_line(line)
 
-    def finish(self, *, stdout_complete: bool, failed: bool) -> tuple[tuple[str, ...], str]:
+    def _record_tail_line(self, line: str) -> None:
+        if not has_visible_text(line):
+            if not self._tail:
+                return
+            if len(self._pending_blanks) == STREAM_TAIL_LINES:
+                self._pending_blanks_dropped = True
+            self._pending_blanks.append(line)
+            return
+        if self._pending_blanks_dropped:
+            self._tail_truncated = True
+            self._pending_blanks_dropped = False
+        while self._pending_blanks:
+            if len(self._tail) == STREAM_TAIL_LINES:
+                self._tail_truncated = True
+            self._tail.append(self._pending_blanks.popleft())
+        if len(self._tail) == STREAM_TAIL_LINES:
+            self._tail_truncated = True
+        self._tail.append(line)
+
+    def finish(self, *, stdout_complete: bool, failed: bool) -> CommandOutputResult:
         self._append(self._terminal.finish())
         detail = ""
         if self._stdout is not None:
@@ -46,7 +81,11 @@ class CommandOutput:
             if failed:
                 # Structured stdout is parsed on its own, before display normalization.
                 detail = (self._json_error() if stdout_complete else "") or "\n".join(self._terminal.lines).strip()
-        return tuple(self._tail), detail
+        return CommandOutputResult(
+            stream_tail=tuple(self._tail),
+            truncated=self._tail_truncated,
+            failure_detail=detail,
+        )
 
     def _json_error(self) -> str:
         if len(self._json_reply) > MAX_JSON_REPLY_BYTES:
