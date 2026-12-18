@@ -50,8 +50,10 @@ A run deploys nothing: the application reads and writes inside the target projec
 
 `.github/workflows/test.yml` runs on every push and pull request. Its test matrix runs
 `ruff check workflow_cockpit tests` and the full suite on `ubuntu-latest` for Python 3.10, 3.11,
-and 3.12, plus `macos-latest` on Python 3.12. A dependent distribution job builds both artifacts
-and installs the wheel in a fresh virtual environment:
+and 3.12. `.github/workflows/test-macos.yml` runs the same suite on `macos-latest` with Python
+3.12 on `main` pushes, nightly, and via manual dispatch so hosted macOS capacity limits never block
+PRs or releases. A dependent distribution job in `test.yml` builds both artifacts and installs the
+wheel in a fresh virtual environment:
 
 ```bash
 python -m pip install -e ".[test]"

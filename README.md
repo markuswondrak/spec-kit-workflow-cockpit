@@ -300,7 +300,8 @@ release. Develop repository changes through the Extended Flow and review its gat
 whenever practical.
 
 [CI](.github/workflows/test.yml) runs Ruff and the unit, Textual, contract, PTY, and documentation
-suites on Linux and macOS with Python 3.10, 3.11, and 3.12. A dependent job builds the sdist and
+suites on Linux with Python 3.10, 3.11, and 3.12; [macOS](.github/workflows/test-macos.yml) runs on
+`main` and nightly with Python 3.12. A dependent job builds the sdist and
 wheel, then checks installation in a fresh environment. A tag on `main` that matches the package
 version runs the [Release workflow](.github/workflows/release.yml), which re-verifies the tagged
 commit, builds the artifacts, and publishes a GitHub Release with generated notes. WSL verification
