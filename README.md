@@ -9,7 +9,7 @@
 A terminal cockpit for [Spec Kit](https://github.com/github/spec-kit) workflows. Follow execution, review feature documents, and
 decide what happens next without leaving the terminal.
 
-<img width="1329" height="1060" alt="Bildschirmfoto vom 2026-09-16 08-45-59" src="https://github.com/user-attachments/assets/a544b8b8-1e5b-4f56-b734-6374ffe0fe17" />
+![Workflow Cockpit paused at a review gate with the Flight Deck HUD, Runway, Feature Files Markdown preview, and decision buttons](docs/images/cockpit-gate-review.png)
 
 [Quickstart](#quickstart) | [Configuration](#configuration) |
 [Architecture Guide](https://markuswondrak.github.io/spec-kit-workflow-cockpit/) | [Architecture](docs/architecture/README.md) | [Contributing](CONTRIBUTING.md)
@@ -123,6 +123,8 @@ not check agent authentication or whether all workflow commands are installed.
 4. At a gate, review the Feature Files, choose a declared option, and confirm your decision.
 5. Follow the run to its outcome, or use Cockpit's Abort action to stop it.
 
+![Workflow Cockpit launch screen for selecting a workflow to run](docs/images/cockpit-launch.png)
+
 For a failed command or integration step in a Cockpit-owned attempt, the outcome shows nonblank
 captured stderr first, then stdout. If neither is available and Cockpit finished collecting the
 attempt's output, it shows `engine output (last lines):`. The excerpt keeps the newest 20 lines
@@ -153,6 +155,8 @@ not just the visible scope.
 
 The highlighted paragraph and **Last output** age show recent output observed by Cockpit.
 They do not indicate engine progress. A new gate or outcome takes priority over output focus.
+
+![Workflow Cockpit during live execution with the Flight Deck HUD, Runway progress, and highlighted Engine Output in the Antigravity style](docs/images/cockpit-running.png)
 
 ### Run Context for Your Agent
 
@@ -269,6 +273,8 @@ not the agent integration or workflow behavior. Project defaults come from
 `.specify/integration.json`; custom styling templates live in `.specify/cockpit/templates/`.
 Use the [neutral template](workflow_cockpit/styling/templates/cockpit.json) as a schema example.
 Custom templates should use their own names; they do not override built-ins.
+
+![Built-in Flight Deck HUD styles: cockpit, agy, claude, github-copilot, and opencode](docs/images/cockpit-styles.png)
 
 Use `specify` to manage installed workflows and their definitions under `.specify/workflows/`.
 Persisted files in `.specify/workflows/runs/<run-id>/` remain the authoritative run state, while
