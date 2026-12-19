@@ -138,9 +138,8 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, Adapt
             return
         definition = getattr(self.session, "definition", None)
         projection = snapshot.graph_projection
-        scope = active_call(projection) if projection else None
         name = snapshot.workflow_name or (definition.name if definition else snapshot.workflow_id)
-        scope_path = scope.display_scope_path if scope else ""
+        scope_path = call.display_scope_path if projection and (call := active_call(projection)) else ""
         done = sum(1 for node in projection.nodes if node.status == "completed") if projection else 0
         total = len(projection.nodes) if projection else len(definition.steps) if definition else 0
         self.query_one(HeaderRail).update_snapshot(snapshot, done=done, total=total, scope=scope_path)
