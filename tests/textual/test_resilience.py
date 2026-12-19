@@ -145,11 +145,12 @@ class ResilienceScreenTests(unittest.IsolatedAsyncioTestCase):
             self.app.screen._request_poll(force=True)
             deadline = ready_at + 0.5
             while time.monotonic() < deadline:
+                heading = str(self.app.screen.query_one("#view-label").render())
                 overview = str(self.app.screen.query_one("#overview-content").render())
-                if "RUN FAILED" in overview and "captured stderr diagnostic" in overview:
+                if "RUN FAILED" in heading and "captured stderr diagnostic" in overview:
                     break
                 await asyncio.sleep(0.01)
-            self.assertIn("RUN FAILED", overview)
+            self.assertIn("RUN FAILED", heading)
             self.assertIn("captured stderr diagnostic", overview)
             self.assertNotIn("engine output (last lines):", overview)
             self.assertLess(time.monotonic() - ready_at, 0.5)
@@ -216,11 +217,12 @@ class ResilienceScreenTests(unittest.IsolatedAsyncioTestCase):
                 reader_released.set()
                 deadline = ready_at + 0.5
                 while time.monotonic() < deadline:
+                    heading = str(screen.query_one("#view-label").render())
                     overview = str(screen.query_one("#overview-content").render())
-                    if "RUN FAILED" in overview and "final drained diagnostic" in overview:
+                    if "RUN FAILED" in heading and "final drained diagnostic" in overview:
                         break
                     await asyncio.sleep(0.01)
-                self.assertIn("RUN FAILED", overview)
+                self.assertIn("RUN FAILED", heading)
                 self.assertIn("engine output (last lines):\nfinal drained diagnostic", overview)
                 self.assertLess(time.monotonic() - ready_at, 0.5)
                 self.assertEqual(screen._snapshot.outcome.detail, "final drained diagnostic")
