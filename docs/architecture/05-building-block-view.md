@@ -129,6 +129,7 @@ history on `EngineSupervisor.normalizer` (see the [Runtime View](06-runtime-view
 | `CockpitApp` | Textual application and screen routing. |
 | Screens | Preflight, Launch, Cockpit, `StepInspector`, Confirm, Aborting, Help; a resize guard replaces the layout below 88 x 36. |
 | `HeaderRail` (`ui/widgets/header.py`) | Four-row Flight Deck HUD: top gradient crown, Delta icon, product/branch hero row, status-and-elapsed capsule (`#run-status` word-only), telemetry row (run ID, step progress, active scope/workflow, `ADOPTED`/`VIEW ONLY`, active style swatch and fallback notice), and a bottom live step-progress rail. |
+| `LaunchHeaderRail` (`ui/widgets/launch_header.py`) | Four-row Flight Deck HUD for the Launch Bay sharing `HeaderRail`'s crown, Delta icon, status capsule, and style swatch/fallback chrome alongside the Hangar sidebar and Mission Briefing (`ui/widgets/launch_briefing.py`). |
 | `ExistingRunsList` | Compact, subordinate launch-screen list of discovered run descriptors with an explicit empty state. |
 | `Runway` | Scrollable control-flow graph with runtime overlay; collapses nested calls to the active workflow scope with a workflow/scope breadcrumb (`#workflow-name`). |
 | `StepInspector` (`ui/screens/inspector.py`) | Read-only modal tree of the projected run steps at open, showing per-step scope path, status, attempts, duration, and call target details. |

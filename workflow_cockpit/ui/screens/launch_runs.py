@@ -23,21 +23,21 @@ from .confirm import ConfirmScreen
 #: Explicit empty state for a project with no runs (FR-005, AC4).
 NO_EXISTING_RUNS = "NO EXISTING RUNS"
 
-#: Status grammar shared with the runway vocabulary.
+#: Status grammar aligned with the Flight Deck HUD and Runway.
 STATUS_GRAMMAR: dict[str, tuple[str, str]] = {
-    "paused": ("[!]", palette.hold),
-    "completed": ("[x]", palette.signal),
-    "failed": ("[X]", palette.fault),
-    "aborted": ("[/]", palette.fault),
-    "running": ("[>]", palette.signal),
-    "initializing": ("[>]", palette.signal),
-    "unusable": ("[X]", palette.fault),
+    "paused": ("◆", palette.hold),
+    "completed": ("✓", palette.signal),
+    "failed": ("×", palette.fault),
+    "aborted": ("/", palette.fault),
+    "running": ("●", palette.cold),
+    "initializing": ("●", palette.cold),
+    "unusable": ("×", palette.fault),
 }
 
 
 def status_marker(descriptor: RunDescriptor) -> tuple[str, str]:
-    """Return the ``[symbol]`` and tone for a descriptor's persisted status."""
-    return STATUS_GRAMMAR.get(descriptor.status, ("[ ]", palette.fog))
+    """Return the glyph and tone for a descriptor's persisted status."""
+    return STATUS_GRAMMAR.get(descriptor.status, ("·", palette.fog))
 
 
 def format_age(updated_at: str | None, *, now: datetime | None = None) -> str:
@@ -64,26 +64,27 @@ def format_age(updated_at: str | None, *, now: datetime | None = None) -> str:
 
 
 def render_descriptor(descriptor: RunDescriptor, *, now: datetime | None = None) -> Text:
-    """Render one compact, single-line run row."""
+    """Render one compact two-line run card for the Hangar sidebar."""
     marker, tone = status_marker(descriptor)
-    style = palette.paper if descriptor.adoptable else palette.fog
-    parts: list = [(f"{marker}  ", tone), (descriptor.run_id, style)]
-    if descriptor.workflow_id:
-        parts.append(("  " + descriptor.workflow_id, palette.fog))
+    id_style = f"bold {palette.paper}" if descriptor.adoptable else palette.fog
+    age = format_age(descriptor.updated_at, now=now)
+    parts: list = [(f"{marker} ", f"bold {tone}" if descriptor.adoptable else tone), (descriptor.run_id, id_style)]
+    if age:
+        parts.append((f"  {age}", palette.cold))
+    parts.append(("\n  ", palette.fog))
     if not descriptor.usable:
-        parts.append((f"  unusable  {descriptor.reason}", palette.fault))
+        parts.append((f"unusable · {descriptor.reason}", palette.fault))
         return Text.assemble(*parts)
     status_label = descriptor.status
     if descriptor.current_step_id:
         status_label += f" @ {descriptor.current_step_id}"
-    parts.append(("  " + status_label, tone))
-    age = format_age(descriptor.updated_at, now=now)
-    if age:
-        parts.append(("  " + age, palette.cold))
+    parts.append((status_label, tone))
     if descriptor.is_default:
-        parts.append(("  default", palette.hold))
+        parts.append((" · default", palette.hold))
     if not descriptor.adoptable:
-        parts.append(("  read-only", palette.cold))
+        parts.append((" · read-only", palette.fog))
+    elif not descriptor.is_default and descriptor.workflow_id:
+        parts.append((f" · {descriptor.workflow_id}", palette.fog))
     return Text.assemble(*parts)
 
 
@@ -174,6 +175,9 @@ class LaunchRunsMixin:
             )
         else:
             note.update(Text.assemble(("Start a new run; nothing to resume yet.", palette.fog)))
+        on_loaded = getattr(self, "_on_existing_runs_loaded", None)
+        if callable(on_loaded):
+            on_loaded(descriptors)
 
     def _show_validation(self, message: str) -> None:
         try:

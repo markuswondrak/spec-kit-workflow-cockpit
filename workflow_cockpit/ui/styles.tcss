@@ -31,26 +31,58 @@ Checkbox > .toggle--button { color: $signal; background: $raised; }
 #identity { height: 2; padding: 0 1; background: $deck; border-bottom: solid $rail; color: $fog; }
 #style-note { height: 1; padding: 0 2; background: $deck; color: $fog; }
 
-/* Launch */
-#launch-content { height: 1fr; padding: 2 7; align-horizontal: center; }
-#launch-eyebrow, #launch-logo, #launch-intro, #workflow-picker { width: 100%; max-width: 90; }
-#launch-eyebrow { color: $hold; margin-bottom: 1; }
-#launch-logo { height: 5; color: $paper; margin-bottom: 1; text-wrap: nowrap; }
-#launch-intro { color: $fog; margin-bottom: 2; }
-#workflow-picker { height: auto; }
-#picker-help { color: $fog; margin-bottom: 1; }
-#workflows { width: 100%; height: auto; min-height: 5; }
-#workflows > .option-list--option { padding: 0 2; }
+/* Launch — Tactical Mission Control */
+#launch-header { height: 4; background: $deck; }
+#launch-hud-crown, #launch-hud-rail { width: 100%; height: 1; }
+#launch-hud-rail { background: $ink; }
+#launch-hud-hero, #launch-hud-telemetry { width: 100%; height: 1; padding: 0 2; }
+#launch-hud-hero { background: $deck; }
+#launch-icon-top, #launch-icon-bot { width: 7; height: 1; margin-right: 2; }
+#launch-brand, #launch-hud-eyebrow, #launch-status-capsule, #launch-status-glyph,
+#launch-header #run-status, #launch-status-cap, #launch-chip,
+#launch-header #style-note { width: auto; height: 1; padding: 0; background: transparent; }
+#launch-brand { margin-right: 2; }
+#launch-hud-eyebrow { margin-right: 0; }
+#launch-identity, #launch-meta { width: 1fr; height: 1; padding-right: 2; text-wrap: nowrap; text-overflow: ellipsis; }
+#launch-status-glow { width: 10; height: 1; }
+#launch-header #run-status { text-align: left; }
+.compact #launch-brand, .compact #launch-hud-eyebrow, .compact #launch-status-glow,
+.compact #launch-chip, .compact #launch-header #style-note { display: none; }
+.compact #launch-header #style-note.fallback { display: block; }
+
+#launch-workspace { height: 1fr; }
+#launch-content { width: 48; height: 1fr; background: $deck; border-right: solid $rail; padding: 1 1; }
+.medium #launch-content { width: 40; padding: 1 1; }
+.hangar-heading { height: 1; margin-bottom: 1; }
+#workflow-picker { height: auto; max-height: 62%; }
+#workflows { width: 100%; height: auto; max-height: 1fr; min-height: 4; }
+#workflows > .option-list--option { padding: 0 1; }
 #workflows > .option-list--option-highlighted { border-left: wide $signal; padding-left: 1; }
-#catalog-note { color: $fog; margin-top: 1; padding-left: 2; }
-#existing-runs-section { width: 100%; max-width: 90; height: auto; margin-top: 2; }
-#existing-runs { width: 100%; height: auto; max-height: 8; background: $deck;
-    border-left: solid $cold; color: $fog; }
+#catalog-note { color: $fog; margin-top: 1; padding-left: 1; }
+#hangar-divider { height: 1; margin: 1 0; color: $rail; text-wrap: nowrap; }
+#existing-runs-section { height: 1fr; }
+#existing-runs { width: 100%; height: 1fr; background: transparent; border-left: solid $hold; color: $fog; }
 #existing-runs > .option-list--option { padding: 0 1; color: $fog; }
 #existing-runs > .option-list--option-highlighted { background: $raised; color: $paper; }
 #existing-runs:focus > .option-list--option-highlighted { background: $selection; color: $paper; }
-#existing-runs-note { color: $fog; margin-top: 1; padding-left: 2; }
-.configuring #existing-runs-section { display: none; }
+#existing-runs-note { color: $fog; margin-top: 1; padding-left: 1; }
+
+#launch-stage { width: 1fr; height: 1fr; padding: 1 3; }
+#launch-briefing { width: 100%; max-width: 104; height: auto; }
+#briefing-hero { padding: 1 2; background: $deck; border-top: heavy $signal; margin-bottom: 1; height: auto; }
+#launch-eyebrow { height: 1; margin-bottom: 1; }
+#launch-logo { height: 2; margin-bottom: 1; text-wrap: nowrap; }
+#briefing-name { color: $paper; text-style: bold; }
+#briefing-description { color: $fog; margin-top: 1; }
+#briefing-columns { height: auto; margin-top: 1; }
+#briefing-runway-col { width: 54%; padding-right: 2; height: auto; }
+#briefing-meta-col { width: 46%; padding-left: 2; border-left: solid $rail; height: auto; }
+.briefing-subhead { color: $fog; text-style: bold; height: 1; margin-bottom: 1; }
+#briefing-preflight-title { margin-top: 1; }
+#briefing-action { height: 3; margin-top: 1; border-top: solid $rail; padding-top: 1; align-vertical: middle; }
+#configure-btn { width: auto; height: 1; padding: 0 2; }
+#briefing-hint { width: 1fr; height: 1; padding-left: 2; color: $fog; text-wrap: nowrap; text-overflow: ellipsis; }
+
 #workflow-empty { display: none; width: 100%; max-width: 90; min-height: 10; margin-top: 1; padding: 2 3;
     background: $deck; border-left: wide $hold; content-align: left middle; }
 #launch-detail { display: none; width: 100%; max-width: 90; height: auto; }
@@ -60,12 +92,20 @@ Checkbox > .toggle--button { color: $signal; background: $raised; }
 #launch-state { margin: 1 0; }
 #start { width: auto; padding: 0 3; }
 #config-form { height: auto; }
-#validation { color: $fault; min-height: 1; }
+#validation { color: $fault; min-height: 1; margin-top: 1; }
 #start-note { color: $fog; margin-top: 1; }
-#launch-commands { height: 2; border-top: solid $rail; background: $deck; padding: 0 2; color: $fog; }
-.configuring #launch-logo, .configuring #launch-intro, .configuring #launch-eyebrow { display: none; }
-.short #launch-content { padding: 1 4; }
-.compact #launch-content { padding-left: 3; padding-right: 3; }
+#launch-commands { height: 2; border-top: solid $rail; background: $deck; padding: 0 2; content-align: left middle; color: $fog; }
+
+.compact #launch-workspace { layout: vertical; }
+.compact #launch-content { width: 100%; height: auto; max-height: 16; border-right: none; border-bottom: solid $rail; padding: 1 2; }
+.compact #launch-workspace.configuring #launch-content { display: none; }
+.compact #hangar-divider { display: none; }
+.compact #existing-runs-section { height: auto; max-height: 6; margin-top: 1; }
+.compact #launch-stage { padding: 1 2; }
+.compact #briefing-columns { layout: vertical; }
+.compact #briefing-runway-col { width: 100%; padding-right: 0; margin-bottom: 1; }
+.compact #briefing-meta-col { width: 100%; padding-left: 0; border-left: none; }
+.short #launch-logo { display: none; }
 
 /* Preflight */
 #preflight-content { height: 1fr; padding: 2 5; }

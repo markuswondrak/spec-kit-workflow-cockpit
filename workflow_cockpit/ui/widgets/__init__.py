@@ -20,6 +20,7 @@ from ..view_model import current_key, render_runway
 from .gate import GateDecisionBar
 from .header import HeaderRail, self_tone
 from .indicator import BounceIndicator
+from .launch_header import LaunchHeaderRail
 from .review import FeatureFileList, FeatureFileSelect, MarkdownDocumentView, ReviewDocumentView
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "FeatureFileSelect",
     "GateDecisionBar",
     "HeaderRail",
+    "LaunchHeaderRail",
     "MarkdownDocumentView",
     "ResizeGuard",
     "ReviewDocumentView",

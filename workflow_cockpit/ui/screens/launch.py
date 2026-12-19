@@ -1,4 +1,4 @@
-"""Workflow selection and in-place schema-driven configuration."""
+"""Tactical Mission Control launch screen: Hangar sidebar, Mission Briefing, and in-place setup."""
 
 from __future__ import annotations
 
@@ -10,22 +10,20 @@ from textual.css.query import NoMatches
 from textual.widgets import Button, Checkbox, Input, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
-from ...services.definition import InputSpec
+from ...services.definition import InputSpec, WorkflowDefinition
 from ...services.registry import RegistryError
 from ...services.start_guard import StartGuard
 from ..palette import palette
-from ..theme import active_style
-from ..widgets import ResizeGuard
+from ..widgets import LaunchHeaderRail, ResizeGuard
+from ..widgets.launch_briefing import (
+    LaunchBriefing,
+    render_launch_commands,
+    render_workflow_option,
+)
 from .base import AdaptiveScreen
 from .confirm import ConfirmScreen
 from .help import HelpScreen
 from .launch_runs import ExistingRunsList, LaunchRunsMixin
-
-LAUNCH_LOGO = r"""  ____ ___   ____ _  ______ ___ _____
- / ___/ _ \ / ___| |/ /  _ \_ _|_   _|
-| |  | | | | |   | ' /| |_) | |  | |
-| |__| |_| | |___| . \|  __/| |  | |
- \____\___/ \____|_|\_\_|  |___| |_|"""
 
 
 class WorkflowList(OptionList):
@@ -55,7 +53,13 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
         self._pending_adopt: str | None = None
         self._pending_delete: str | None = None
         self._catalog_summary = ""
-        self._definition = None
+        self._definition: WorkflowDefinition | None = None
+        self._runnable_count = 0
+        self._adoptable_count = 0
+        self._first_adoptable_id = ""
+        self._unavailable = False
+        self._branch = "unknown"
+        self._dirty = False
         try:
             self._entries = session.list_workflows()
             self._registry_error = ""
@@ -65,59 +69,48 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="shell"):
-            with Horizontal(id="masthead"):
-                wordmark = Text.assemble(
-                    (" C / ", f"bold {palette.hold}"), ("WORKFLOW COCKPIT", f"bold {palette.paper}")
-                )
-                yield Static(wordmark, id="wordmark")
-                yield Static(id="run-status")
-            yield Static(id="identity")
-            yield Static(id="style-note")
-            with VerticalScroll(id="launch-content"):
-                yield Static("W O R K F L O W   /   S T A Y   I N   C O N T R O L", id="launch-eyebrow")
-                yield Static(Text(LAUNCH_LOGO, style=f"bold {palette.paper}"), id="launch-logo")
-                yield Static(
-                    "Choose the workflow this cockpit will own.",
-                    id="launch-intro",
-                )
-                with Vertical(id="workflow-picker"):
-                    yield Static("01 / SELECT A WORKFLOW TO RUN", classes="section-label")
-                    yield Static(
-                        "Use the arrow keys or j/k to choose. Each workflow describes the work it performs.",
-                        id="picker-help",
-                    )
-                    yield WorkflowList(id="workflows")
-                    yield Static(id="catalog-note")
-                with Vertical(id="existing-runs-section"):
-                    yield Static("02 / RESUME AN EXISTING RUN", classes="section-label")
-                    yield ExistingRunsList(id="existing-runs")
-                    yield Static(id="existing-runs-note")
-                yield Static(id="workflow-empty")
-                with Vertical(id="launch-detail"):
-                    yield Static("02 / CONFIGURE RUN", id="detail-label", classes="section-label")
-                    yield Static(id="detail-name")
-                    yield Static(id="detail-description")
-                    yield Static(id="detail-flow")
-                    yield Vertical(id="config-form")
-                    yield Static(id="launch-state")
+            yield LaunchHeaderRail(id="launch-header")
+            with Horizontal(id="launch-workspace"):
+                with Vertical(id="launch-content"):
+                    with Vertical(id="workflow-picker"):
+                        yield Static(id="workflows-heading", classes="hangar-heading")
+                        yield WorkflowList(id="workflows")
+                        yield Static(id="catalog-note")
+                    yield Static(id="hangar-divider")
+                    with Vertical(id="existing-runs-section"):
+                        yield Static(id="runs-heading", classes="hangar-heading")
+                        yield ExistingRunsList(id="existing-runs")
+                        yield Static(id="existing-runs-note")
+                with VerticalScroll(id="launch-stage"):
+                    yield LaunchBriefing(id="launch-briefing")
+                    yield Static(id="workflow-empty")
+                    with Vertical(id="launch-detail"):
+                        yield Static("02 / CONFIGURE RUN", id="detail-label", classes="section-label")
+                        yield Static(id="detail-name")
+                        yield Static(id="detail-description")
+                        yield Static(id="detail-flow")
+                        yield Vertical(id="config-form")
+                        yield Static(id="launch-state")
+                        yield Button("START RUN  [enter]", id="start", variant="primary")
+                        yield Static(
+                            "Baseline commit is captured at Start. Nothing runs until you decide.",
+                            id="start-note",
+                        )
                     yield Static("", id="validation")
-                    yield Button("START RUN  [enter]", id="start", variant="primary")
-                    yield Static(
-                        "Baseline commit is captured at Start. Nothing runs until you decide.",
-                        id="start-note",
-                    )
             yield Static(id="launch-commands")
         yield ResizeGuard(id="resize-guard")
 
     async def on_mount(self) -> None:
         super().on_mount()
-        self.query_one("#run-status", Static).update(Text.assemble(("[x] PROJECT READY", palette.signal)))
-        root = getattr(getattr(self.session, "project_root", None), "__str__", lambda: "")()
-        self.query_one("#identity", Static).update(Text.assemble(("  ", palette.fog), (root, palette.paper)))
-        self._render_style_note()
+        self._refresh_git_state()
+        self.query_one("#hangar-divider", Static).update(Text("─" * 40, style=palette.rail))
+        self._render_runs_heading()
         self._load_existing_runs()
         listing = self.query_one("#workflows", OptionList)
         if self._registry_error:
+            self._unavailable = True
+            self._render_workflows_heading(0)
+            self._update_header()
             self._show_empty_state(
                 "NO WORKFLOWS AVAILABLE",
                 self._registry_error,
@@ -128,66 +121,96 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
         selectable: list[int] = []
         first_failure = ""
         for index, entry in enumerate(self._entries):
-            failure = self._probe(entry.id)
+            definition, failure = self._probe(entry.id)
             if failure is None:
                 selectable.append(index)
-                footer, footer_tone = "Enter to configure", palette.cold
-            else:
-                if not first_failure:
-                    first_failure = f"{entry.name}: {failure}"
-                footer, footer_tone = f"Unavailable: {failure}", palette.fault
+            elif not first_failure:
+                first_failure = f"{entry.name}: {failure}"
             options.append(
                 Option(
-                    Text.assemble(
-                        ("\n", palette.fog),
-                        (f"{index + 1:02d}  ", palette.hold),
-                        (f"{entry.name}\n", f"bold {palette.paper}"),
-                        ("    ", palette.fog),
-                        (entry.description or "No description provided.", palette.fog),
-                        (f"\n    {footer}\n", footer_tone),
-                    ),
+                    render_workflow_option(index, entry.name, definition, failure),
                     id=entry.id,
                     disabled=failure is not None,
                 )
             )
         listing.add_options(options)
+        self._runnable_count = len(selectable)
         self._catalog_summary = (
             f"{len(selectable)} of {len(options)} workflow{'s' if len(options) != 1 else ''} runnable"
             if first_failure
             else f"{len(options)} workflow{'s' if len(options) != 1 else ''} available"
         )
+        self._render_workflows_heading(len(selectable))
         if selectable:
+            self._unavailable = False
             self.selected = selectable[0]
             listing.highlighted = self.selected
             listing.focus()
             self._set_catalog_note(self._catalog_summary)
+            self._update_header()
             await self.update_selection()
         elif options:
+            self._unavailable = True
+            self._update_header()
             self._show_empty_state(
                 "WORKFLOWS UNAVAILABLE",
                 first_failure or "Every installed workflow failed to load.",
                 "Reinstall with:  specify workflow add <id>",
             )
         else:
+            self._unavailable = True
+            self._update_header()
             self._show_empty_state(
                 "NO WORKFLOWS AVAILABLE",
                 "This project has no enabled workflows to run.",
                 "Install one with:  specify workflow add <id>",
             )
 
-    def _probe(self, workflow_id: str) -> str | None:
-        """Return a failure reason when a workflow's definition cannot be loaded.
-
-        The registry can outlive the definition YAML (for example after a checkout
-        that restores the tracked registry but not the ignored workflow files), so
-        each listed entry is resolved once up front. A failure disables the option
-        instead of presenting a card that silently does nothing on Enter.
-        """
+    def _probe(self, workflow_id: str) -> tuple[WorkflowDefinition | None, str | None]:
+        """Resolve one listed workflow up front; failures disable the card with a reason."""
         try:
-            self.session.select(workflow_id)
+            return self.session.select(workflow_id), None
         except Exception as exc:  # noqa: BLE001 - any load failure marks the entry unavailable
-            return str(exc)
-        return None
+            return None, str(exc)
+
+    def _refresh_git_state(self) -> None:
+        self._branch = self.session.git.branch() or "unknown"
+        self._dirty = bool(self.session.git.is_dirty())
+
+    def _engine_label(self) -> str:
+        compat = getattr(self.report, "compatibility", None)
+        return str(getattr(compat, "raw", "") or "")
+
+    def _update_header(self) -> None:
+        root = getattr(getattr(self.session, "project_root", None), "__str__", lambda: "")()
+        self.query_one("#launch-header", LaunchHeaderRail).update_launch(
+            branch=self._branch,
+            dirty=self._dirty,
+            project_root=root,
+            engine_label=self._engine_label(),
+            workflow_count=self._runnable_count,
+            adoptable_count=self._adoptable_count,
+            unavailable=self._unavailable,
+        )
+
+    def _render_workflows_heading(self, runnable: int) -> None:
+        self.query_one("#workflows-heading", Static).update(
+            Text.assemble(("WORKFLOWS", f"bold {palette.paper}"), (f"   {runnable} ready", palette.fog))
+        )
+
+    def _render_runs_heading(self) -> None:
+        parts: list = [("RECENT RUNS", f"bold {palette.paper}"), ("   [Tab]", palette.fog)]
+        if self._adoptable_count:
+            parts.append((f"  {self._adoptable_count} adoptable", palette.hold))
+        self.query_one("#runs-heading", Static).update(Text.assemble(*parts))
+
+    def _on_existing_runs_loaded(self, descriptors: tuple) -> None:
+        adoptable = [d for d in descriptors if d.adoptable]
+        self._adoptable_count = len(adoptable)
+        self._first_adoptable_id = adoptable[0].run_id[-8:] if adoptable else ""
+        self._render_runs_heading()
+        self._update_header()
+        self._render_preflight_briefing()
 
     def _set_catalog_note(self, text: str, *, fault: bool = False) -> None:
         try:
@@ -196,21 +219,11 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
             return
         note.update(Text.assemble((text, palette.fault if fault else palette.fog)))
 
-    def _render_style_note(self) -> None:
-        """Always show the resolved style; name the fallback reason non-fatally."""
-        style = active_style()
-        label = style.display_name or style.name
-        note = self.query_one("#style-note", Static)
-        if style.is_fallback:
-            note.update(
-                Text.assemble(("STYLE  ", palette.fog), (label, palette.paper), (f"  /  {style.notice}", palette.hold))
-            )
-        else:
-            note.update(Text.assemble(("STYLE  ", palette.fog), (label, palette.paper)))
-
     def _show_empty_state(self, heading: str, detail: str, repair: str) -> None:
         self._definition = None
         self.query_one("#workflow-picker").display = False
+        self.query_one("#hangar-divider").display = False
+        self.query_one("#launch-briefing").display = False
         self.query_one("#launch-detail").display = False
         self.query_one("#workflow-empty", Static).update(
             Text.assemble(
@@ -227,14 +240,35 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
             return None
         return self._entries[self.selected]
 
+    def _render_preflight_briefing(self) -> None:
+        try:
+            briefing = self.query_one("#launch-briefing", LaunchBriefing)
+        except NoMatches:
+            return
+        briefing.update_preflight(self._branch, self._dirty, self._adoptable_count, self._first_adoptable_id)
+
+    def _render_briefing(self, entry, definition: WorkflowDefinition | None, error: str = "") -> None:
+        self.query_one("#launch-briefing", LaunchBriefing).update_workflow(
+            entry,
+            definition,
+            branch=self._branch,
+            dirty=self._dirty,
+            adoptable_count=self._adoptable_count,
+            first_adoptable_id=self._first_adoptable_id,
+            error=error,
+        )
+
     async def update_selection(self) -> None:
         entry = self._entry()
         if entry is None:
             return
+        self._refresh_git_state()
+        self._update_header()
         try:
             self._definition = self.session.select(entry.id)
         except Exception as exc:
             self._definition = None
+            self._render_briefing(entry, None, error=str(exc))
             self.query_one("#detail-name", Static).update(Text.assemble((entry.name, palette.paper)))
             self.query_one("#detail-description", Static).update(Text.assemble((str(exc), palette.fault)))
             self.query_one("#detail-flow", Static).update("")
@@ -245,46 +279,33 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
             return
         definition = self._definition
         self._set_catalog_note(self._catalog_summary)
-        self.query_one("#detail-name", Static).update(Text.assemble((definition.name, palette.paper)))
+        self._render_briefing(entry, definition)
+        self.query_one("#detail-name", Static).update(Text.assemble((definition.name, f"bold {palette.paper}")))
         self.query_one("#detail-description", Static).update(Text.assemble((definition.description, palette.fog)))
         flow = " -> ".join(step.id for step in definition.steps)
         self.query_one("#detail-flow", Static).update(Text.assemble((flow, palette.cold)))
-        self.query_one("#workflow-picker").display = not self.configuring
-        try:
-            self.query_one("#existing-runs-section").display = not self.configuring
-        except NoMatches:
-            pass
+        self.query_one("#launch-briefing").display = not self.configuring
         self.query_one("#launch-detail").display = self.configuring
-        self.query_one("#launch-content").set_class(self.configuring, "configuring")
+        self.query_one("#launch-workspace").set_class(self.configuring, "configuring")
         await self._build_form(definition.presented_inputs)
         self._apply_start_readiness(self.session.compatibility_error or None)
         self._render_state()
         self._render_commands()
 
     def _apply_start_readiness(self, reason: str | None) -> None:
-        """Keep Start visible; when blocked, disable it and name the reason.
-
-        Hiding the button silently loses the affordance and, once hidden, it used
-        to stay hidden for the rest of the session even after a startable workflow
-        was selected. A visible, disabled button plus the reason in the validation
-        line keeps the user oriented and matches the "operational certainty" goal.
-        """
+        """Keep Start visible; when blocked, disable it and name the reason."""
         button = self.query_one("#start", Button)
         button.display = True
         button.disabled = reason is not None
-        self.query_one("#validation", Static).update(
-            Text.assemble((reason, palette.fault)) if reason else ""
-        )
+        self.query_one("#validation", Static).update(Text.assemble((reason, palette.fault)) if reason else "")
 
     def _render_state(self) -> None:
-        branch = self.session.git.branch() or "unknown"
-        dirty = self.session.git.is_dirty()
-        detail = "dirty - confirmation required" if dirty else "clean"
-        tone = palette.hold if dirty else palette.signal
+        detail = "dirty - confirmation required" if self._dirty else "clean"
+        tone = palette.hold if self._dirty else palette.signal
         self.query_one("#launch-state", Static).update(
             Text.assemble(
                 ("  BRANCH ", palette.fog),
-                (branch, palette.paper),
+                (self._branch, palette.paper),
                 ("   /   WORKTREE ", palette.fog),
                 (detail, tone),
             )
@@ -336,30 +357,26 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
             return
         self.configuring = True
         await self.update_selection()
+        self.query_one("#launch-stage", VerticalScroll).scroll_home(animate=False)
         self._first_field_focus()
 
     def _render_commands(self) -> None:
         commands = self.query_one("#launch-commands", Static)
         if self.configuring:
-            commands.update(" Tab / Shift+Tab  move     Enter  activate     Esc  workflows     ?  help     q  quit")
-            return
-        focused_runs = False
-        try:
-            focused_runs = self.query_one("#existing-runs", ExistingRunsList).has_focus
-        except NoMatches:
-            focused_runs = False
-        if focused_runs:
-            commands.update(
-                " Tab/Shift+Tab  sections     Up/Down or j/k  choose run     "
-                "Enter  adopt / inspect run     d  delete run     ?  help     q  quit"
-            )
-        elif self._entries and not self._registry_error:
-            commands.update(
-                " Up/Down or j/k  choose workflow     Tab  existing runs     "
-                "Enter  configure     ?  help     q  quit"
-            )
+            mode = "configuring"
         else:
-            commands.update(" ?  help     q  quit")
+            focused_runs = False
+            try:
+                focused_runs = self.query_one("#existing-runs", ExistingRunsList).has_focus
+            except NoMatches:
+                focused_runs = False
+            if focused_runs:
+                mode = "runs"
+            elif self._entries and not self._registry_error and not self._unavailable:
+                mode = "workflows"
+            else:
+                mode = "empty"
+        commands.update(render_launch_commands(mode))
 
     def on_focus(self, event) -> None:
         self._render_commands()
@@ -395,11 +412,7 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
             return
         refusal = StartGuard(self.session.project_root).check()
         if refusal is not None:
-            # The only Textual behavior change in this issue (FR-030/031): refuse
-            # an accidental second run and name the adopt-or-abort alternatives.
-            self.query_one("#validation", Static).update(
-                Text.assemble((refusal.message, palette.fault))
-            )
+            self.query_one("#validation", Static).update(Text.assemble((refusal.message, palette.fault)))
             return
         values = self._collect_values()
         _resolved, errors = self.session.validate(values)
@@ -477,3 +490,5 @@ class LaunchScreen(LaunchRunsMixin, AdaptiveScreen):
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "start":
             self.start()
+        elif event.button.id == "configure-btn":
+            await self.configure()

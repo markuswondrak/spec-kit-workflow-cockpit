@@ -25,9 +25,10 @@ class LaunchScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             workflow = screen.query_one("#workflows", OptionList).get_option_at_index(0)
             self.assertIn("Demo Workflow", str(workflow.prompt))
-            self.assertIn("A demo workflow", str(workflow.prompt))
             self.assertIn("Enter to configure", str(workflow.prompt))
+            self.assertIn("A demo workflow", str(screen.query_one("#briefing-description").render()))
             self.assertTrue(screen.query_one("#launch-logo").display)
+            self.assertTrue(screen.query_one("#launch-briefing").display)
             self.assertFalse(screen.query_one("#launch-detail").display)
 
     async def test_enter_opens_configuration_in_place(self):
@@ -38,7 +39,7 @@ class LaunchScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             await pilot.press("enter")
             await pilot.pause()
-            self.assertFalse(screen.query_one("#workflow-picker").display)
+            self.assertFalse(screen.query_one("#launch-briefing").display)
             self.assertTrue(screen.query_one("#launch-detail").display)
             self.assertIn("Demo Workflow", str(screen.query_one("#detail-name").render()))
 
