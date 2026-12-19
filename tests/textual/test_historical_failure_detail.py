@@ -81,8 +81,9 @@ class HistoricalFailureDetailTests(unittest.IsolatedAsyncioTestCase):
                     app.push_screen(CockpitScreen(session))
                     await pilot.pause()
                     screen = app.screen
+                    heading = str(screen.query_one("#view-label").render())
                     rendered = str(screen.query_one("#overview-content").render())
-                    self.assertIn("RUN FAILED", rendered)
+                    self.assertIn("RUN FAILED", heading)
                     self.assertIn(step_error or run_error or "Engine status: failed", rendered)
                     if step_error:
                         self.assertNotIn(run_error, rendered)
@@ -136,8 +137,9 @@ class HistoricalFailureDetailTests(unittest.IsolatedAsyncioTestCase):
                 async with app.run_test(size=(120, 40)) as pilot:
                     app.push_screen(CockpitScreen(session))
                     await pilot.pause()
+                    heading = str(app.screen.query_one("#view-label").render())
                     rendered = str(app.screen.query_one("#overview-content").render())
-                    self.assertIn(expected_heading, rendered)
+                    self.assertIn(expected_heading, heading)
                     if expected_detail:
                         self.assertIn(expected_detail, rendered)
                     self.assertNotIn(STREAM_DETAIL_LABEL, rendered)
