@@ -127,7 +127,7 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
 
         await self._with_cockpit(resolved, check)
 
-    async def test_style_field_visibility_and_single_line_header_across_viewports(self):
+    async def test_style_field_visibility_and_hud_header_height_across_viewports(self):
         normal = resolve_style(project_with_integration("claude"))
         fallback = resolve_style(project_with_integration("mystery"))
         cases = (
@@ -148,7 +148,7 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
                     field = header.query_one("#style-field")
                     self.assertEqual(field.display, expected_display)
                     self.assertEqual(field.has_class("fallback"), resolved.is_fallback)
-                    self.assertEqual(header.region.height, 2)
+                    self.assertEqual(header.region.height, 4)
                     if expected_display:
                         self.assertEqual(field.region.height, 1)
 

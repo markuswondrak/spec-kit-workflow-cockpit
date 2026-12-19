@@ -16,9 +16,9 @@ from textual.widgets.option_list import Option
 
 from ...services.snapshot import RunSnapshot
 from ..palette import palette
-from ..theme import active_style
-from ..view_model import current_key, format_elapsed, header_status, render_runway, state_grammar
+from ..view_model import current_key, render_runway
 from .gate import GateDecisionBar
+from .header import HeaderRail, self_tone
 from .indicator import BounceIndicator
 from .review import FeatureFileList, FeatureFileSelect, MarkdownDocumentView, ReviewDocumentView
 
@@ -36,6 +36,7 @@ __all__ = [
     "ResizeGuard",
     "ReviewDocumentView",
     "Runway",
+    "self_tone",
 ]
 
 def status_tone(status: str) -> str:
@@ -61,75 +62,6 @@ TRUNCATION_MARKER = "... earlier output truncated ..."
 
 def _text(*parts) -> Text:
     return Text.assemble(*parts)
-
-
-class HeaderRail(Horizontal):
-    """Product identity, run state, branch, elapsed, run ID."""
-
-    def compose(self) -> ComposeResult:
-        yield Static(_text(("C/ ", f"bold {palette.signal}"), ("Cockpit", f"bold {palette.paper}")), id="brand")
-        yield Static(id="identity")
-        yield Static(id="style-field")
-        yield Static(id="run-meta")
-        yield Static(id="run-status")
-
-    def update_snapshot(self, snapshot: RunSnapshot) -> None:
-        status = header_status(snapshot)
-        _, word = state_grammar(status)
-        tone = self_tone(status)
-        if snapshot.stale:
-            word = f"{word} / STALE"
-            tone = palette.hold
-        self.query_one("#run-status", Static).update(_text((word, f"bold {tone}")))
-        branch = snapshot.branch or "unknown"
-        identity = self.query_one("#identity", Static)
-        identity.tooltip = Text(branch)
-        identity.update(
-            Text.assemble(("branch ", palette.fog), (branch, palette.paper), overflow="ellipsis", no_wrap=True)
-        )
-        run = snapshot.abbreviated_run_id or "—"
-        parts = [
-            ("run ", palette.fog),
-            (run, palette.paper),
-            ("  total ", palette.fog),
-            (format_elapsed(snapshot.elapsed_seconds), palette.paper),
-        ]
-        if snapshot.adopted:
-            parts.append(("  ADOPTED", f"bold {palette.hold}"))
-        elif snapshot.read_only:
-            parts.append(("  VIEW ONLY", f"bold {palette.cold}"))
-        self.query_one("#run-meta", Static).update(_text(*parts))
-
-    def on_mount(self) -> None:
-        self.update_style()
-
-    def update_style(self) -> None:
-        """Show the resolved template name, marking a fallback non-fatally."""
-        style = active_style()
-        label = style.display_name or style.name
-        field = self.query_one("#style-field", Static)
-        field.set_class(style.is_fallback, "fallback")
-        if style.is_fallback:
-            field.update(_text(("STYLE ", palette.fog), (f"{label} / FALLBACK", palette.hold)))
-        else:
-            field.update(_text(("STYLE ", palette.fog), (label, palette.paper)))
-
-
-def self_tone(status: str) -> str:
-    """Header run-state tone, read from the active palette."""
-    return {
-        "running": palette.cold,
-        "initializing": palette.cold,
-        "awaiting": palette.hold,
-        "paused": palette.hold,
-        "aborting": palette.fault,
-        "completed": palette.signal,
-        "success": palette.signal,
-        "failed": palette.fault,
-        "failure": palette.fault,
-        "aborted": palette.fault,
-        "abort": palette.fault,
-    }.get(status, palette.paper)
 
 
 class Runway(OptionList):

@@ -328,7 +328,7 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(self.app.screen, CockpitScreen)
 
-    async def test_header_uses_one_line_and_a_divider(self):
+    async def test_header_uses_four_row_hud_layout(self):
         app = StyledApp()
         session = FakeSession(status="failed")
         async with app.run_test(size=(120, 52)) as pilot:
@@ -336,7 +336,7 @@ class CockpitScreenTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             header = app.screen.query_one("#header")
             workspace = app.screen.query_one("#workspace")
-            self.assertEqual(header.region.height, 2)
+            self.assertEqual(header.region.height, 4)
             self.assertIn("ef123456", str(header.query_one("#run-meta").render()))
             self.assertEqual(workspace.region.y, header.region.height)
 
