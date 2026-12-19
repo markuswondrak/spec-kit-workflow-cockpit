@@ -421,6 +421,49 @@ class CompositionContractTests(unittest.TestCase):
                 graph = graph_from_execution_tree(state.execution)
                 self.assertEqual(graph.by_key[active.node_key].branch, expected_branch)
 
+                if label == "if-call":
+                    log_path = self.root / ".specify" / "workflows" / "runs" / self.session.run_id / "log.jsonl"
+                    events = [
+                        json.loads(line)
+                        for line in log_path.read_text(encoding="utf-8").splitlines()
+                        if line.strip()
+                    ]
+                    scoped_paths = [
+                        tuple(event["execution_path"])
+                        for event in events
+                        if event.get("execution_path") and event.get("step_id") == active.step_id
+                    ]
+                    self.assertIn(active.occurrence_path, scoped_paths)
+
+    def test_unfilled_slot_projects_as_skipped_with_live_engine(self):
+        slot_workflow = {
+            "workflow": {"id": "slot-wf", "name": "SlotWf", "version": "1.0.0"},
+            "inputs": {"approval": {"type": "string", "default": ""}},
+            "steps": [
+                {"id": "optional-slot", "type": "slot", "name": "Optional Slot"},
+                {
+                    "id": "after-slot",
+                    "type": "gate",
+                    "message": "Continue after slot?",
+                    "options": ["approve", "reject"],
+                    "verdict_input": "approval",
+                },
+            ],
+        }
+        self._install_workflow(slot_workflow)
+        self.session = CockpitSession(CockpitEnvironment(self.root, self.compatibility))
+        self.session.select("slot-wf")
+        self.session.start({"approval": ""})
+        snapshot = self._until_paused(self.session)
+        self.assertEqual(snapshot.status, "paused")
+        state = RunStateReader(self.root, self.session.run_id).read()
+        self.assertIsInstance(state.execution, ExecutionTree)
+        self.assertTrue(state.execution.structurally_valid)
+        self.assertEqual(
+            snapshot.graph_projection.by_key[("optional-slot",)].status,
+            "skipped",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

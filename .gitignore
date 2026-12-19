@@ -41,6 +41,7 @@ specs/
 .pi/prompts/
 .opencode/commands/
 .github/skills/speckit-*/
+.agents/skills/speckit-*/
 .github/agents/speckit.*.agent.md
 .github/prompts/speckit.*.prompt.md
 

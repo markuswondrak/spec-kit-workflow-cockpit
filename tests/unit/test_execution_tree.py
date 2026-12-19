@@ -373,15 +373,48 @@ class ConditionalStructureTests(unittest.TestCase):
                 self.assertFalse(tree.structurally_valid)
                 self.assertIs(tree.resolution, Resolution.UNRESOLVED)
 
-    def test_plain_step_with_unexpected_children_remains_invalid(self):
-        for step_type in ("shell", "gate"):
+    def test_custom_next_steps_and_slot_children_parse_as_valid_trees(self):
+        gate = _gate_step("dyn-gate", "Confirm dynamic step?", "choice")
+        for step_type in ("custom-router", "slot"):
             with self.subTest(step_type=step_type):
-                step = {"id": "plain", "type": step_type}
-                child = {"source": yaml.safe_dump([{"id": "x", "type": "shell"}]), "nodes": [{"phase": "done"}]}
+                step = {"id": "router", "type": step_type}
+                child = {
+                    "source": yaml.safe_dump([gate], sort_keys=False),
+                    "nodes": [_paused_gate_node("Confirm dynamic step?")],
+                }
                 state = _conditional_state(
                     [step],
-                    [{"phase": "children", "children": [child]}],
-                    current_step_id="x",
+                    [{"phase": "children", "children": [child], "outcome": "paused"}],
+                    current_step_id="dyn-gate",
+                )
+                tree = et.parse(state)
+                self.assertTrue(tree.structurally_valid)
+                self.assertIs(tree.resolution, Resolution.OK)
+                self.assertIsNotNone(tree.active)
+                self.assertEqual(tree.active.step_id, "dyn-gate")
+                self.assertEqual(tree.active.qualified_id, "dyn-gate")
+                self.assertEqual(tree.active.scope_path, ("router",))
+                self.assertEqual(tree.active.occurrence_path, (0, 0, 0))
+                self.assertTrue(tree.active.root_scope)
+
+    def test_malformed_generic_children_are_invalid(self):
+        step = {"id": "router", "type": "custom-router"}
+        gate = _gate_step("dyn-gate")
+        good_child = {"source": yaml.safe_dump([gate], sort_keys=False), "nodes": [_paused_gate_node()]}
+        mismatched_child = {"source": yaml.safe_dump([gate], sort_keys=False), "nodes": []}
+        for bad_children in (
+            "not-a-list",
+            {"not": "a-list"},
+            [good_child, good_child],
+            ["not-a-mapping"],
+            [{"nodes": []}],
+            [mismatched_child],
+        ):
+            with self.subTest(bad_children=bad_children):
+                state = _conditional_state(
+                    [step],
+                    [{"phase": "children", "children": bad_children}],
+                    current_step_id="dyn-gate",
                 )
                 tree = et.parse(state)
                 self.assertFalse(tree.structurally_valid)

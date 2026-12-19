@@ -132,10 +132,14 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   is capped at 1 MiB.
 - **Execution tree.** From `specify 1.1.3`, `state.json` also carries `execution` (version 2): the
   persisted tree of the root and called scopes, with a YAML `source` string zipped against a
-  parallel `nodes` list of `phase`/`active`/`result`/`outcome` records, and one frozen definition
-  per bound `type: workflow` call. Cockpit reads it as a persisted structure
+  parallel `nodes` list of `phase`/`active`/`result`/`outcome` records, one frozen definition per
+  bound `type: workflow` call, and single-sequence `children` expansions for `if`, `switch`, and
+  custom `next_steps` steps (own YAML `source`, unchanged `scope_path`, bare `qualified_id`).
+  Cockpit reads it as a persisted structure
   ([ADR 0015](../decisions/0015-read-the-persisted-execution-tree.md)): only version 2 is
-  interpreted, an absent `execution` is a legacy run, and the active node is the engine's first
+  interpreted, an absent `execution` is a legacy run, `done` leaves with
+  `result.status == "skipped"` (such as unfilled `type: slot` steps) project as `"skipped"`, and
+  the active node is the engine's first
   unfinished node in a children-first walk — never the per-node `active` marker, which every
   entered node carries. `log.jsonl` events from a called scope add `workflow_id` and an index-based
   `execution_path`; Cockpit treats the path as an opaque tuple key, so scopes never merge. Cockpit
