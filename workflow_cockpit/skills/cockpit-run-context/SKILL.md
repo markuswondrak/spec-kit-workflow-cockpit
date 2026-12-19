@@ -102,5 +102,12 @@ paused at a gate:
 - `status` is `"running"` and `current_step_id` names a declared gate step
   (a live interactive prompt).
 
+Editing Feature Files (such as `spec.md`, `plan.md`, or `tasks.md`) or other
+repository files while paused at a gate is valid and expected: make the agreed
+edits in place so the user can continue from the gate afterward. Do not advise
+the user to reject the gate just to make edits—on gates with
+`on_reject: abort`, rejecting aborts the workflow run instead of pausing for
+changes.
+
 If the run is initializing, running an automated step, or terminal, do not edit
 on the run's behalf. Tell the user the engine is not waiting at a gate.

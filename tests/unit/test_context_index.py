@@ -120,6 +120,8 @@ class CockpitSkillTests(unittest.TestCase):
             "`specify workflow run`",
             "`specify workflow resume`",
             "paused",
+            "while paused at a gate is valid",
+            "on_reject: abort",
         ):
             self.assertIn(rule, content)
 
