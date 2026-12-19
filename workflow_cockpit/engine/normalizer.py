@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import io
 import re
+import unicodedata
 from collections import deque
 from collections.abc import Sequence
 
@@ -14,6 +15,7 @@ _CHARSET = r"\x1b[()][0-9A-Za-z]"
 _FE_ESCAPE = r"\x1b[@-Z\\-_]"
 _ANSI_RE = re.compile(f"{_OSC}|{_CSI}|{_CHARSET}|{_FE_ESCAPE}")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Cn", "Mn", "Me"})
 MAX_LINE_CHARS = 8192
 
 
@@ -21,6 +23,15 @@ def clean_output(text: str) -> str:
     text = _ANSI_RE.sub("", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     return _CONTROL_RE.sub("", text)
+
+
+def has_visible_text(text: str) -> bool:
+    """Whether text contains a character that can contribute a visible glyph."""
+    return any(
+        not character.isspace()
+        and unicodedata.category(character) not in _INVISIBLE_CATEGORIES
+        for character in text
+    )
 
 
 class OutputNormalizer:
@@ -34,15 +45,16 @@ class OutputNormalizer:
         self.max_lines = max_lines
         self._lines: deque[str] = deque(maxlen=max_lines)
         self._partial = ""
-        self._decoder = io.IncrementalNewlineDecoder(
-            codecs.getincrementaldecoder("utf-8")("replace"), True
-        )
+        self._utf8 = codecs.getincrementaldecoder("utf-8")("replace")
+        self._newlines = io.IncrementalNewlineDecoder(None, True)
+        self._ansi_state = "normal"
+        self._finished = False
         self.truncated = False
         self._emitted = 0
 
     @property
     def partial(self) -> str:
-        return clean_output(self._partial)
+        return self._partial
 
     @property
     def emitted(self) -> int:
@@ -58,25 +70,117 @@ class OutputNormalizer:
             return []
         return list(self._lines)[-count:]
 
+    def final_tail(self, count: int) -> list[str]:
+        """Include any pending fragment without mutating decoder or retained state."""
+        if count <= 0:
+            return []
+        lines = list(self._lines)
+        if not self._finished:
+            utf8_state = self._utf8.getstate()
+            newline_state = self._newlines.getstate()
+            ansi_state = self._ansi_state
+            try:
+                decoded = self._utf8.decode(b"", final=True)
+                text = self._newlines.decode(decoded, final=True)
+                pending = self._clean(text)
+            finally:
+                self._utf8.setstate(utf8_state)
+                self._newlines.setstate(newline_state)
+                self._ansi_state = ansi_state
+            parts = (self._partial + pending).split("\n")
+            for part in parts[:-1]:
+                lines.append(part[-MAX_LINE_CHARS:])
+            if parts[-1]:
+                lines.append(parts[-1][-MAX_LINE_CHARS:])
+        return lines[-count:]
+
     def feed(self, data: bytes | str) -> list[str]:
         """Feed a chunk; return the newly completed lines."""
-        text = data.replace("\r\n", "\n").replace("\r", "\n") if isinstance(data, str) else self._decoder.decode(data)
+        if self._finished:
+            return []
+        decoded = data if isinstance(data, str) else self._utf8.decode(data)
+        text = self._newlines.decode(decoded)
         return self._feed_text(text)
 
     def finish(self) -> list[str]:
-        completed = self._feed_text(self._decoder.decode(b"", final=True))
+        """Flush decoders and any final unterminated fragment once."""
+        if self._finished:
+            return []
+        self._finished = True
+        decoded = self._utf8.decode(b"", final=True)
+        text = self._newlines.decode(decoded, final=True)
+        completed = self._feed_text(text)
         if self._partial:
-            completed.append(self.partial)
+            completed.append(self._partial)
             self.append_lines(completed[-1:])
             self._partial = ""
         return completed
 
     def _feed_text(self, text: str) -> list[str]:
-        parts = (self._partial + text).split("\n")
+        if not text:
+            return []
+        cleaned = self._clean(text)
+        if not cleaned:
+            return []
+        parts = (self._partial + cleaned).split("\n")
         self._partial = parts.pop()[-MAX_LINE_CHARS:]
-        completed = [clean_output(line)[-MAX_LINE_CHARS:] for line in parts]
+        completed = [line[-MAX_LINE_CHARS:] for line in parts]
         self.append_lines(completed)
         return completed
+
+    def _clean(self, text: str) -> str:
+        if self._ansi_state == "normal" and "\x1b" not in text:
+            return _CONTROL_RE.sub("", text)
+        cleaned: list[str] = []
+        state = self._ansi_state
+        for char in text:
+            if state == "normal":
+                if char == "\x1b":
+                    state = "escape"
+                else:
+                    cleaned.append(char)
+            elif state == "escape":
+                if char == "[":
+                    state = "csi"
+                elif char == "]":
+                    state = "osc"
+                elif char in "()":
+                    state = "charset"
+                elif char == "\x1b":
+                    state = "escape"
+                elif "@" <= char <= "Z" or "\\" <= char <= "_":
+                    state = "normal"
+                elif " " <= char <= "/":
+                    state = "escape-intermediate"
+                else:
+                    state = "normal"
+                    cleaned.append(char)
+            elif state == "csi":
+                if "@" <= char <= "~":
+                    state = "normal"
+                elif char == "\x1b":
+                    state = "escape"
+            elif state == "osc":
+                if char == "\x07":
+                    state = "normal"
+                elif char == "\x1b":
+                    state = "osc-escape"
+            elif state == "osc-escape":
+                if char in ("\\", "\x07"):
+                    state = "normal"
+                elif char == "\x1b":
+                    state = "osc-escape"
+                else:
+                    state = "osc"
+            elif state == "charset":
+                state = "escape" if char == "\x1b" else "normal"
+            elif state == "escape-intermediate":
+                if "@" <= char <= "~":
+                    state = "normal"
+                elif char == "\x1b":
+                    state = "escape"
+        self._ansi_state = state
+        return _CONTROL_RE.sub("", "".join(cleaned))
 
     def append_lines(self, lines: Sequence[str]) -> None:
         for line in lines:

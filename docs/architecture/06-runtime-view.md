@@ -232,7 +232,7 @@ never stalls.
 | live | running/initializing | Running; continue polling and reading output. |
 | reaped normally | paused | Paused with no signalable process; Abort only. |
 | reaped | completed | Success after output drain and reap. |
-| reaped | failed/aborted | Engine terminal result with persisted step/cause when available. |
+| reaped | failed/aborted | Engine terminal result after bounded output drain and reap, with persisted step/cause or eligible live excerpt. |
 | reaped | paused at a composed gate | Gate from the execution tree's active node; scope path shown; one `resume -i root_input=choice`. |
 | reaped | missing/nonterminal | Unexpected process death; preserve output tail and report failure. |
 | live | paused/failed, after confirmed Resume | Running; the resume has started but `state.json` has not advanced yet. |
@@ -240,13 +240,24 @@ never stalls.
 | live | any, after confirmed Abort | Aborting; signal only the verified owned group. |
 | reaped | any, after Cockpit Abort began | Cockpit-aborted after cleanup completes. |
 
-For a terminal failure the failure view shows the step's captured `stderr`/`stdout`, then the step or
-top-level `error`. When no step output was captured (dispatched `command`/`integration` steps leave
-it empty), a bounded excerpt of the live engine stream — labelled `engine output (last lines):` — is
-shown instead. The stream exists only while Cockpit owns the live session; a later read-only
-inspection has no output tail and degrades to the generic `Engine status:` message. The excerpt is
-presentation only: run state is never inferred from the stream, and persisted run files stay
-authoritative.
+Failure detail uses nonblank captured `stderr`, then `stdout`, then an eligible live excerpt,
+then the persisted step error, run error, or generic `Engine status:` message.
+
+Only a persisted `failed` command or integration result from a Cockpit-owned attempt whose output
+reader drained cleanly to EOF (`output_drained`) can use the live excerpt. After process exit,
+`EngineSupervisor` completes a bounded drain before reporting the process reaped, including any
+final unterminated fragment. An unconfirmed drain (for example, a descendant holding the PTY slave
+descriptor open past the drain bound) or output containing no visible text leaves persisted detail
+in place. The `engine output (last lines):` excerpt drops trailing blank/invisible lines and keeps
+the newest 20 lines and at most 2,000 characters, prefixing `… ` when older lines or characters
+were omitted. Early startup crashes with no readable terminal state still surface a bounded
+normalized output excerpt when owned.
+
+Read-only inspection, adoption before an owned attempt, `shell` or other step types, successes, and
+aborts do not use the live excerpt. Cockpit derives it locally without writing it to disk, calling
+an external summarizer, or changing the Engine Output drawer's retention. It is evidence for
+display, not a source of run state: persisted run files remain authoritative, and per-attempt
+scoping avoids attributing older output to a later failure.
 
 ## Dogfooding workflow
 

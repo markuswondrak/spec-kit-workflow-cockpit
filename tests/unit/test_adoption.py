@@ -8,7 +8,7 @@ from tests.unit.test_run_catalog import write_launch_copy
 from workflow_cockpit.engine.supervisor import StdinPolicy
 from workflow_cockpit.services.graph import WorkflowDefinitionParser
 from workflow_cockpit.services.run_claim import OwnershipClaim, RunClaimStore
-from workflow_cockpit.services.snapshot import GateState
+from workflow_cockpit.services.snapshot import GateState, OutcomeKind
 from workflow_cockpit.session.adoption import AdoptError, RunAdopter
 from workflow_cockpit.session.cockpit_session import CockpitSession, SessionError
 from workflow_cockpit.session.dependencies import (
@@ -190,7 +190,15 @@ class AdoptSessionTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def seed(self, run_id, status="paused", workflow=None, step_results=None):
+    def seed(
+        self,
+        run_id,
+        status="paused",
+        workflow=None,
+        step_results=None,
+        current_step_id="review",
+        error=None,
+    ):
         if step_results is None:
             step_results = {
                 "review": {
@@ -206,7 +214,8 @@ class AdoptSessionTests(unittest.TestCase):
             self.root,
             run_id,
             status=status,
-            current_step_id="review",
+            current_step_id=current_step_id,
+            error=error,
             step_results=step_results,
         )
         write_launch_copy(self.root, run_id, workflow or ADOPT_WORKFLOW)
@@ -247,6 +256,36 @@ class AdoptSessionTests(unittest.TestCase):
         self.assertIsNone(self.supervisor.started_argv)
         self.assertEqual(self.supervisor.resume_calls, [])
         self.assertIsNone(self.supervisor.started_at)
+
+    def test_adopted_failure_without_owned_attempt_uses_persisted_detail(self):
+        cases = (
+            ("step error", "persisted step failure", "persisted run failure", "persisted step failure"),
+            ("run error", None, "persisted run failure", "persisted run failure"),
+            ("generic status", None, None, "Engine status: failed"),
+        )
+        for label, step_error, run_error, expected in cases:
+            with self.subTest(source=label):
+                self.supervisor = FakeSupervisor()
+                self.supervisor.output_lines = ["unowned stream diagnostic"]
+                result = {"type": "command", "output": {"stderr": " ", "stdout": ""}}
+                if step_error is not None:
+                    result["error"] = step_error
+                run_id = self.seed(
+                    f"run-{label.replace(' ', '-')}",
+                    "failed",
+                    step_results={"finish": result},
+                    current_step_id="finish",
+                    error=run_error,
+                )
+                session = self.make_session()
+                for snapshot in (session.adopt(run_id), session.snapshot()):
+                    self.assertIs(snapshot.outcome.kind, OutcomeKind.FAILURE)
+                    self.assertEqual(snapshot.outcome.detail, expected)
+                    self.assertEqual(snapshot.outcome.detail_label, "")
+                    self.assertEqual(snapshot.engine_status, "failed")
+                self.assertIsNone(self.supervisor.started_at)
+                self.assertIsNone(self.supervisor.started_argv)
+                self.assertEqual(self.supervisor.resume_calls, [])
 
     def test_adopt_refreshes_context_index(self):
         run_id = self.seed("run-1")
@@ -306,6 +345,32 @@ class AdoptSessionTests(unittest.TestCase):
         self.assertIsNotNone(final.outcome)
         self.assertEqual(final.outcome.kind.value, "success")
         self.assertFalse(final.process_live)
+
+    def test_adopted_run_failing_before_resume_uses_persisted_error(self):
+        run_id = self.seed("run-fails-before-resume")
+        session = self.make_session()
+        session.adopt(run_id)
+        self.supervisor.output_lines = ["unowned stream diagnostic"]
+        write_run(
+            self.root,
+            run_id,
+            status="failed",
+            current_step_id="finish",
+            error="persisted run failure",
+            step_results={
+                "finish": {
+                    "type": "integration",
+                    "output": {"stderr": "", "stdout": "  "},
+                    "error": "persisted integration failure",
+                }
+            },
+        )
+        final = session.snapshot()
+        self.assertIs(final.outcome.kind, OutcomeKind.FAILURE)
+        self.assertEqual(final.outcome.detail, "persisted integration failure")
+        self.assertEqual(final.outcome.detail_label, "")
+        self.assertIsNone(self.supervisor.started_at)
+        self.assertEqual(self.supervisor.resume_calls, [])
 
     def test_adopted_abort_sends_no_signal(self):
         run_id = self.seed("run-4")

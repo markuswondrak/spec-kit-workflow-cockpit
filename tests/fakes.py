@@ -73,9 +73,12 @@ class FakeSupervisor:
         self.run_id: str | None = None
         self.started_at: float | None = None
         self.output_lines: list[str] = ["starting demo"]
+        self._attempt_output_offset = len(self.output_lines)
         self.partial_line = ""
         self.output_emitted = len(self.output_lines)
         self.exit_code = exit_code
+        self.stream_tail_truncated = False
+        self.output_drained = True
         self.abort_requested = False
         self.abort_calls = 0
         self.started_argv: list[str] | None = None
@@ -93,6 +96,7 @@ class FakeSupervisor:
         return self.stdin_policy is StdinPolicy.PTY
 
     def start(self, run_id: str, argv, *, stdin=None, env=None) -> None:
+        self._attempt_output_offset = len(self.output_lines)
         self.run_id = run_id
         self.started_argv = list(argv)
         self.started_at = 0.0
@@ -113,6 +117,7 @@ class FakeSupervisor:
             raise SupervisorError(self.resume_error)
         if self.run_id is None:
             raise RuntimeError("No run has been started to resume.")
+        self._attempt_output_offset = len(self.output_lines)
         self.resume_calls.append((run_id, list(argv)))
         self.resume_stdin.append(StdinPolicy(stdin) if stdin is not None else self.stdin_policy)
         self.started_argv = list(argv)
@@ -122,6 +127,11 @@ class FakeSupervisor:
         self._active_command = "resume"
 
     def condition(self) -> ProcessCondition:
+        attempt_lines = (
+            tuple(self.output_lines[self._attempt_output_offset :])
+            if not self._live and self.started_at is not None
+            else ()
+        )
         return ProcessCondition(
             live=self._live,
             exit_code=self.exit_code,
@@ -129,7 +139,9 @@ class FakeSupervisor:
             aborting=self.abort_requested and not self._live,
             stdin_pty=self.stdin_policy is StdinPolicy.PTY,
             command=self._active_command if not self._live else None,
-            stream_tail=tuple(self.output_lines) if not self._live else (),
+            stream_tail=attempt_lines,
+            stream_tail_truncated=self.stream_tail_truncated if not self._live else False,
+            output_drained=self.output_drained if not self._live else False,
         )
 
     def verify_live(self) -> bool:

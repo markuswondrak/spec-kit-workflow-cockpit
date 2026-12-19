@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from .command_output import CommandOutput
+from .command_output import CommandOutput, CommandOutputResult
 from .normalizer import OutputNormalizer
-from .pty_session import PtySession, WriteOutcome
+from .pty_session import DrainResult, PtySession, WriteOutcome
 
 
 class SupervisorError(Exception):
@@ -43,6 +43,8 @@ class ProcessCondition:
     stdin_pty: bool = False
     command: str | None = None
     stream_tail: tuple[str, ...] = ()
+    stream_tail_truncated: bool = False
+    output_drained: bool = True
     failure_detail: str = ""
 
 
@@ -126,6 +128,8 @@ class EngineSupervisor:
         self._pty: PtySession | None = None
         self._output: CommandOutput | None = None
         self._stream_tail: tuple[str, ...] = ()
+        self._stream_tail_truncated = False
+        self._output_drained = False
         self._failure_detail = ""
         self._run_id: str | None = None
         self._reaped_event = threading.Event()
@@ -270,6 +274,8 @@ class EngineSupervisor:
         self._reaped_event = threading.Event()
         self._exit_code = None
         self._stream_tail = ()
+        self._stream_tail_truncated = False
+        self._output_drained = False
         self._failure_detail = ""
         self._proc = proc
         self._run_id = run_id
@@ -294,12 +300,18 @@ class EngineSupervisor:
             self._pgid = None
             pty, self._pty = self._pty, None
             output = self._output
-        stdout_complete = pty.finish() if pty is not None else False
-        stream_tail, detail = output.finish(stdout_complete=stdout_complete, failed=code != 0) if output else ((), "")
+        drain = pty.finish() if pty is not None else DrainResult(drained=False, stdout_complete=False)
+        result = (
+            output.finish(stdout_complete=drain.stdout_complete, failed=code != 0)
+            if output is not None
+            else CommandOutputResult()
+        )
         with self._lock:
             self._exit_code = code
-            self._stream_tail = stream_tail
-            self._failure_detail = detail
+            self._stream_tail = result.stream_tail
+            self._stream_tail_truncated = result.truncated
+            self._output_drained = drain.drained
+            self._failure_detail = result.failure_detail
             self._reaped_event.set()
 
     def verify_live(self) -> bool:
@@ -350,6 +362,8 @@ class EngineSupervisor:
                 stdin_pty=self._stdin_policy is StdinPolicy.PTY,
                 command=self._command_kind if reaped else None,
                 stream_tail=self._stream_tail,
+                stream_tail_truncated=self._stream_tail_truncated,
+                output_drained=self._output_drained,
                 failure_detail=self._failure_detail,
             )
 

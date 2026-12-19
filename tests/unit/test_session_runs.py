@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.support import FakeGit, FakeReviewService, FakeSupervisor, compatibility_result, write_run
 from tests.unit.test_run_catalog import write_launch_copy
-from workflow_cockpit.session.cockpit_session import CockpitSession
+from workflow_cockpit.session.cockpit_session import CockpitSession, SessionError
 from workflow_cockpit.session.dependencies import (
     CockpitEnvironment,
     CockpitServices,
@@ -47,8 +47,6 @@ class SessionExistingRunsTests(unittest.TestCase):
         self.assertEqual(descriptors[0].status, "paused")
 
     def test_inspect_running_run_is_read_only(self):
-        from workflow_cockpit.session.cockpit_session import SessionError
-
         write_run(self.root, "cockpit-running", status="running", current_step_id="prepare")
         write_launch_copy(self.root, "cockpit-running")
         session = self.make_session()
@@ -69,6 +67,88 @@ class SessionExistingRunsTests(unittest.TestCase):
             session.abort()
         with self.assertRaises(SessionError):
             session.submit_decision("approve", "dummy-token")
+
+    def assert_inspected_failure(self, run_id, *, step_error, run_error, expected_detail):
+        run_dir = write_run(
+            self.root,
+            run_id,
+            status="failed",
+            current_step_id="prepare",
+            error=run_error,
+            step_results={
+                "prepare": {
+                    "type": "command",
+                    "output": {"stderr": " \n", "stdout": ""},
+                    "error": step_error,
+                }
+            },
+        )
+        write_launch_copy(self.root, run_id)
+        before = {
+            path.relative_to(self.root): (path.read_bytes(), path.stat().st_mtime_ns)
+            for path in self.root.rglob("*")
+            if path.is_file()
+        }
+
+        session = self.make_session()
+        session.engine.supervisor.output_lines = ["live-only diagnostic"]
+        snapshot = session.inspect(run_id)
+        self.assertEqual(snapshot.run_id, run_id)
+        self.assertEqual(snapshot.engine_status, "failed")
+        self.assertEqual(snapshot.outcome.kind.value, "failure")
+        self.assertEqual(snapshot.outcome.step_id, "prepare")
+        self.assertEqual(snapshot.outcome.detail, expected_detail)
+        self.assertEqual(snapshot.outcome.detail_label, "")
+        self.assertNotIn("live-only diagnostic", snapshot.outcome.detail)
+        self.assertTrue(snapshot.read_only)
+        self.assertFalse(snapshot.adopted)
+        self.assertTrue(session.read_only)
+        self.assertFalse(session.adopted)
+        self.assertIsNone(session.engine.supervisor.run_id)
+        self.assertIsNone(session.engine.supervisor.started_argv)
+        self.assertEqual(session.engine.supervisor.resume_calls, [])
+        self.assertFalse((run_dir / ".cockpit-owner.json").exists())
+        with self.assertRaises(SessionError):
+            session.abort()
+        with self.assertRaises(SessionError):
+            session.submit_decision("approve", "dummy-token")
+        with self.assertRaises(SessionError):
+            session.resume_run("dummy-token")
+        self.assertEqual(session.engine.supervisor.abort_calls, 0)
+        self.assertEqual(session.engine.supervisor.resume_calls, [])
+        self.assertEqual(session.engine.supervisor.writes, [])
+        self.assertEqual(
+            {
+                path.relative_to(self.root): (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in self.root.rglob("*")
+                if path.is_file()
+            },
+            before,
+        )
+
+    def test_inspect_failed_run_prefers_persisted_step_error(self):
+        self.assert_inspected_failure(
+            "cockpit-step-error",
+            step_error="persisted step diagnostic",
+            run_error="persisted run diagnostic",
+            expected_detail="persisted step diagnostic",
+        )
+
+    def test_inspect_failed_run_falls_back_to_persisted_run_error(self):
+        self.assert_inspected_failure(
+            "cockpit-run-error",
+            step_error=" \n",
+            run_error="persisted run diagnostic",
+            expected_detail="persisted run diagnostic",
+        )
+
+    def test_inspect_failed_run_falls_back_to_generic_status(self):
+        self.assert_inspected_failure(
+            "cockpit-generic-error",
+            step_error="",
+            run_error=" \n",
+            expected_detail="Engine status: failed",
+        )
 
     def test_inspect_at_gate_projects_blocked_gate(self):
         write_run(

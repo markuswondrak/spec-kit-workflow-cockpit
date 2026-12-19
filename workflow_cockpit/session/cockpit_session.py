@@ -418,6 +418,8 @@ class CockpitSession:
             owned_process=self._supervisor.started_at is not None,
             read_only=self._read_only,
             stream_tail=condition.stream_tail,
+            stream_tail_truncated=condition.stream_tail_truncated,
+            output_drained=condition.output_drained,
         )
         timings: dict = {}
         aggregator_diag = ""
@@ -445,22 +447,14 @@ class CockpitSession:
             graph = self._composition.graph_for(state)
             gate = None
             if self._coordinator is not None:
-                gate = self._coordinator.project(
-                    state=state,
-                    run_id=run_id,
-                    condition=condition,
-                    gate_attempt=self._composition.gate_attempt(state, run_id) if state is not None else 0,
-                )
-            self._resume_decision = self._resume.project(state=state, run_id=run_id, condition=condition) if (
-                self._resume is not None
-            ) else None
+                attempt = self._composition.gate_attempt(state, run_id) if state is not None else 0
+                gate = self._coordinator.project(state=state, run_id=run_id, condition=condition, gate_attempt=attempt)
+            self._resume_decision = (
+                self._resume.project(state=state, run_id=run_id, condition=condition) if self._resume else None
+            )
             lifecycle_status = "paused" if gate is not None and outcome is None else status
             projection = (
-                self._projector.project(
-                    graph, state, timings, lifecycle_status=lifecycle_status
-                )
-                if graph
-                else None
+                self._projector.project(graph, state, timings, lifecycle_status=lifecycle_status) if graph else None
             )
             context_path, context_error = self._publication.context
             return RunSnapshot(

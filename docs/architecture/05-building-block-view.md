@@ -60,9 +60,17 @@ flowchart TB
 |---|---|
 | `EngineSupervisor` | Validate the session's preallocated run ID; start or resume with the pinned executable; own/reap one process group; signal only a verified live group. |
 | `PtySession` | Own the internal output PTY per output-producing command; non-blocking reads and complete-or-classified writes. |
-| `OutputNormalizer` | Decode with replacement, normalize carriage returns, strip ANSI/control sequences, retain complete lines plus the partial line. |
+| `OutputNormalizer` | Decode with replacement, normalize carriage returns, strip ANSI/control sequences across chunk boundaries, retain complete lines plus the partial line. |
+| `CommandOutput` | Retain bounded per-attempt stream evidence (`stream_tail`, truncation flag, and structured `--json` failure detail) alongside the session's output history. |
 | `VerdictInputDecider` | Structured gate decisions via `resume -i <name>=<choice> --json`. |
 | `InternalPtyDecider` | Fallback gate decisions written once to the managed PTY. |
+
+After a child exits, `EngineSupervisor` waits for `PtySession` to drain output within a bounded
+timeout before marking the process reaped. `ProcessCondition` then carries the attempt's bounded
+`stream_tail`, whether earlier lines were omitted (`stream_tail_truncated`), whether the reader
+reached EOF cleanly (`output_drained`), and any structured `failure_detail`. A new attempt clears
+this evidence only after spawning succeeds; the Engine Output drawer keeps the separate session
+history on `EngineSupervisor.normalizer` (see the [Runtime View](06-runtime-view.md)).
 
 ## Read model and domain services
 

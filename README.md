@@ -123,6 +123,16 @@ not check agent authentication or whether all workflow commands are installed.
 4. At a gate, review the Feature Files, choose a declared option, and confirm your decision.
 5. Follow the run to its outcome, or use Cockpit's Abort action to stop it.
 
+For a failed command or integration step in a Cockpit-owned attempt, the outcome shows nonblank
+captured stderr first, then stdout. If neither is available and Cockpit finished collecting the
+attempt's output, it shows `engine output (last lines):`. The excerpt keeps the newest 20 lines
+and at most 2,000 characters, marking omitted text. Press `l` to inspect the separately retained
+Engine Output.
+
+The excerpt is not saved. If no excerpt is available, including during later read-only inspection,
+the failure shows captured output if present, then the persisted step error, run error, or generic
+engine status. Shell failures, successes, and aborts do not use a live excerpt.
+
 To target a project from elsewhere, pass `--project /path/to/project`. To use a particular engine
 installation, pass `--specify /path/to/specify`. Both options also work with `--check`.
 

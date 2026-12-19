@@ -1,10 +1,17 @@
+import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from tests.fakes import FakeSupervisor
+from tests.support import LINEAR_WORKFLOW, FakeGit, FakeReviewService, compatibility_result, write_run
+from tests.unit.test_run_catalog import write_launch_copy
 from workflow_cockpit.engine.supervisor import ProcessCondition, StdinPolicy
 from workflow_cockpit.services.graph import WorkflowDefinitionParser
 from workflow_cockpit.services.run_state import RunStateData
+from workflow_cockpit.session.cockpit_session import CockpitSession
+from workflow_cockpit.session.dependencies import CockpitEnvironment, CockpitServices, EngineRuntime
+from workflow_cockpit.session.lifecycle import STREAM_DETAIL_LABEL
 from workflow_cockpit.session.resume import (
     ResumeCoordinator,
     ResumeError,
@@ -208,6 +215,73 @@ class ResumeCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(reaped.token, decision.token)
         self.assertIsNotNone(coordinator._attempt)
         self.assertEqual(coordinator._attempt.state, ResumeState.READY)
+
+
+class ResumedFailureStreamTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.supervisor = FakeSupervisor()
+        self.supervisor.output_lines = []
+        self.run_id = "run-1"
+        self.persist_failure()
+        write_launch_copy(self.root, self.run_id, LINEAR_WORKFLOW)
+        environment = CockpitEnvironment(self.root, compatibility_result("1.0.6"))
+        services = replace(
+            CockpitServices.for_environment(environment),
+            git=FakeGit(),
+            review_source=FakeReviewService(),
+        )
+        engine = replace(
+            EngineRuntime.for_environment(environment, clock=lambda: 10.0),
+            supervisor=self.supervisor,
+        )
+        self.session = CockpitSession(environment, services=services, engine=engine)
+        self.session.adopt(self.run_id)
+
+    def persist_failure(self):
+        write_run(
+            self.root,
+            self.run_id,
+            status="failed",
+            current_step_id="finish",
+            step_results={
+                "finish": {
+                    "type": "command",
+                    "output": {"stderr": "", "stdout": ""},
+                    "error": "Command exited with code 1",
+                }
+            },
+        )
+
+    def resume_and_finish(self, *lines):
+        decision = self.session.resume_decision()
+        self.assertIsNotNone(decision.token)
+        self.session.resume_run(decision.token)
+        self.supervisor.output_lines.extend(lines)
+        self.supervisor.finish(exit_code=1)
+        self.persist_failure()
+        return self.session.snapshot()
+
+    def test_second_owned_resume_uses_only_its_own_stream(self):
+        self.resume_and_finish("first attempt diagnostic")
+        second = self.resume_and_finish("second attempt diagnostic")
+        self.assertEqual(second.outcome.detail, "second attempt diagnostic")
+        self.assertEqual(second.outcome.detail_label, STREAM_DETAIL_LABEL)
+        self.assertNotIn("first attempt diagnostic", second.outcome.detail)
+        self.assertIn("first attempt diagnostic", second.output_tail)
+        self.assertEqual(len(self.supervisor.resume_calls), 2)
+
+    def test_second_owned_resume_without_output_does_not_borrow_first_stream(self):
+        first = self.resume_and_finish("first attempt diagnostic")
+        self.assertEqual(first.outcome.detail, "first attempt diagnostic")
+        self.assertEqual(first.outcome.detail_label, STREAM_DETAIL_LABEL)
+        second = self.resume_and_finish()
+        self.assertEqual(second.outcome.detail, "Command exited with code 1")
+        self.assertEqual(second.outcome.detail_label, "")
+        self.assertIn("first attempt diagnostic", second.output_tail)
+        self.assertEqual(len(self.supervisor.resume_calls), 2)
 
 
 if __name__ == "__main__":

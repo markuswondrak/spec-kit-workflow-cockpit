@@ -7,12 +7,21 @@ import os
 import selectors
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from typing import BinaryIO
 
 _IO_ERRORS = (errno.EIO, errno.EBADF, errno.EINVAL)
 _DRAIN_SECONDS = 0.25
 _READ_POLL_SECONDS = 0.05
+
+
+@dataclass(frozen=True)
+class DrainResult:
+    """Outcome of draining a PTY session after child exit."""
+
+    drained: bool
+    stdout_complete: bool
 
 
 class WriteOutcome(str, Enum):
@@ -40,16 +49,19 @@ class PtySession:
         *,
         stdout: BinaryIO | None = None,
         on_stdout: Callable[[bytes], None] | None = None,
+        drain_timeout: float = _DRAIN_SECONDS,
     ) -> None:
         self.master_fd = master_fd
         self._on_chunk = on_chunk
         self._read_size = read_size
         self._stdout = stdout
         self._on_stdout = on_stdout
+        self._drain_timeout = drain_timeout
         self._stop = threading.Event()
         self._finished = threading.Event()
         self._stdout_complete = False
         self._thread: threading.Thread | None = None
+        self._close_lock = threading.Lock()
         self._closed = False
         self.exit_reason: str | None = None
 
@@ -113,22 +125,25 @@ class PtySession:
             written += count
         return WriteOutcome.WRITTEN
 
-    def finish(self) -> bool:
+    def finish(self) -> DrainResult:
         """Drain output after child exit without waiting on inherited descriptors."""
-        self._finished.wait(_DRAIN_SECONDS)
+        finished = self._finished.wait(self._drain_timeout)
+        drained = finished and self.exit_reason == "eof"
         self.close()
-        return self._stdout_complete
+        return DrainResult(drained=drained, stdout_complete=self._stdout_complete)
 
     def stop_reading(self) -> None:
         self._stop.set()
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
         self.stop_reading()
-        if self._thread is not None:
-            self._thread.join()
-        os.close(self.master_fd)
-        if self._stdout is not None:
-            self._stdout.close()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            os.close(self.master_fd)
+            if self._stdout is not None:
+                self._stdout.close()
