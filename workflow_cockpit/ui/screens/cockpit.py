@@ -136,17 +136,17 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, Adapt
     def _apply_snapshot(self, snapshot: RunSnapshot) -> None:
         if snapshot is None:
             return
-        self.query_one(HeaderRail).update_snapshot(snapshot)
         definition = getattr(self.session, "definition", None)
         projection = snapshot.graph_projection
-        scope = active_call(projection) if projection else None
         name = snapshot.workflow_name or (definition.name if definition else snapshot.workflow_id)
-        label = self.query_one("#workflow-name", Static)
-        label.update(Text(scope.display_scope_path if scope else name, style=palette.paper))
-        label.tooltip = Text(f"{name}\n{scope.display_scope_path}" if scope else name)
-        self.query_one(Runway).update_projection(projection)
+        scope_path = call.display_scope_path if projection and (call := active_call(projection)) else ""
         done = sum(1 for node in projection.nodes if node.status == "completed") if projection else 0
         total = len(projection.nodes) if projection else len(definition.steps) if definition else 0
+        self.query_one(HeaderRail).update_snapshot(snapshot, done=done, total=total, scope=scope_path)
+        label = self.query_one("#workflow-name", Static)
+        label.update(Text(scope_path or name, style=palette.paper))
+        label.tooltip = Text(f"{name}\n{scope_path}" if scope_path else name)
+        self.query_one(Runway).update_projection(projection)
         self.query_one("#run-progress", Static).update(
             Text.assemble(("Runway   ", f"bold {palette.paper}"), (f"{done}/{total} done", palette.fog))
         )
@@ -193,7 +193,7 @@ class CockpitScreen(RunPollMixin, ReviewMixin, ResumeMixin, CommandsMixin, Adapt
         decide = self.query_one("#decide-bar")
         output = self.query_one(EngineOutput)
         full = mode in ("output", "zoom")
-        self.query_one("#run-status").display = mode != "outcome" or snapshot.stale
+        self.query_one(HeaderRail).set_status_visible(mode != "outcome" or snapshot.stale)
         self.set_class(mode == "zoom", "zoom")
         output.display = True
         expanded = full or self._output_expanded
