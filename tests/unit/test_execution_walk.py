@@ -351,6 +351,120 @@ class ConditionalWalkAndGraphTests(unittest.TestCase):
             ("child-wf", (0, 0, 0, "workflow", 1), "child-gate"),
         )
 
+    def test_custom_next_steps_gate_projects_without_synthetic_branch(self):
+        gate = {
+            "id": "dyn-gate",
+            "name": "Dynamic Gate",
+            "type": "gate",
+            "message": "Proceed?",
+            "options": ["approve", "reject"],
+            "verdict_input": "choice",
+        }
+        custom = {"id": "router", "type": "custom-router"}
+        finish = {"id": "finish", "type": "shell", "run": "echo done"}
+        state = {
+            "workflow_id": "wf",
+            "status": "paused",
+            "current_step_id": "dyn-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([custom, finish], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([gate], sort_keys=False),
+                                    "nodes": [self._paused_gate("Proceed?")],
+                                }
+                            ],
+                            "outcome": "paused",
+                        },
+                        {"phase": "pending"},
+                    ],
+                },
+            },
+        }
+        tree = et.parse(state)
+        active = tree.active
+        self.assertEqual(active.step_id, "dyn-gate")
+        self.assertEqual(active.qualified_id, "dyn-gate")
+        self.assertEqual(active.scope_path, ("router",))
+        self.assertEqual(active.enclosing_calls, ())
+
+        graph = graph_from_execution_tree(tree)
+        self.assertIsNone(graph.by_key[("router", "dyn-gate")].branch)
+        self.assertEqual(graph.by_key[("router", "dyn-gate")].depth, 1)
+        projection = GraphProjector().project_tree(graph, tree, {})
+        self.assertEqual(projection.next_node_id, "finish")
+
+    def test_custom_next_steps_wrapping_workflow_call_reports_enclosing_call_and_timing(self):
+        child_def = {
+            "workflow": {"id": "child-wf", "name": "Child", "version": "1.0.0"},
+            "steps": [
+                {
+                    "id": "child-gate",
+                    "type": "gate",
+                    "message": "Approve?",
+                    "options": ["approve", "reject"],
+                    "verdict_input": "approval",
+                }
+            ],
+        }
+        call_step = {
+            "id": "call-child",
+            "type": "workflow",
+            "workflow": "child-wf",
+            "input": {"approval": "{{ inputs.root_approval }}"},
+        }
+        custom = {"id": "router", "type": "custom-router"}
+        state = {
+            "workflow_id": "parent-wf",
+            "status": "paused",
+            "current_step_id": "child-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([custom], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "children",
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([call_step], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "blocked",
+                                            "binding": {
+                                                "workflow": "child-wf",
+                                                "definition": yaml.safe_dump(child_def, sort_keys=False),
+                                                "inputs": {"approval": ""},
+                                            },
+                                            "children": [{"nodes": [self._paused_gate("Approve?")]}],
+                                            "result": {"type": "workflow", "status": "paused"},
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        }
+                    ],
+                },
+            },
+        }
+        tree = et.parse(state)
+        active = tree.active
+        self.assertEqual(active.enclosing_calls, ("call-child",))
+        gate_node = ew.find_node(tree, active.scope_path, active.step_id)
+        self.assertEqual(
+            ew.timing_key(gate_node),
+            ("child-wf", (0, 0, 0, "workflow", 0), "child-gate"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

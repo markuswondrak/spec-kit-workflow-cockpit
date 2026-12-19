@@ -1,11 +1,11 @@
 """Read the engine's persisted execution tree from ``state.json``.
 
 Spec Kit 1.1.3 stores a run as a tree of scopes: the root sequence plus one
-child sequence per bound ``type: workflow`` call, loop iteration and fan-out
-item. Nodes carry ``phase``/``active``/``result``/``outcome`` but **no step
-ids**: the ids live in a YAML ``source`` string that is zipped with the parallel
-``nodes`` list. This module turns that persisted structure into frozen
-dataclasses; :mod:`workflow_cockpit.services.execution_walk` walks it.
+child sequence per bound ``type: workflow`` call, loop iteration, fan-out item,
+and expanded step (``if``, ``switch``, or custom ``next_steps``). Nodes carry
+``phase``/``active``/``result``/``outcome`` but **no step ids**: the ids live in
+a YAML ``source`` string that is zipped with the parallel ``nodes`` list. This
+module turns that persisted structure into frozen dataclasses; :mod:`workflow_cockpit.services.execution_walk` walks it.
 
 Cockpit re-implements a *reading* of the format, never importing the engine.
 The ``version == 2`` guard is deliberate: the engine itself rejects every other
@@ -36,9 +36,6 @@ FANOUT_TYPE = "fan-out"
 
 #: Step type that runs another workflow as a private scope.
 WORKFLOW_TYPE = "workflow"
-
-#: Conditional step types whose taken branch is stored as one child sequence.
-CONDITIONAL_TYPES = frozenset({"if", "switch"})
 
 
 class Resolution(str, Enum):
@@ -271,7 +268,7 @@ def parse(state: Mapping[str, Any]) -> ExecutionTree | UnsupportedExecution | No
         if not isinstance(sequence, Mapping):
             raise TreeError("sequence")
         root = build_root(sequence, workflow_id=root_workflow, root_offset=offset)
-    except TreeError:
+    except (TreeError, RecursionError):
         return ExecutionTree(
             version=EXECUTION_VERSION,
             offset=0,

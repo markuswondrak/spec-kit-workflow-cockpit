@@ -302,6 +302,92 @@ class ShapeMatrixTests(unittest.TestCase):
         self.assertIn("cannot be decided", support.error)
         self.assertIn("call > ask", support.error)
 
+    def _install_verdict_child(self):
+        _install(
+            self.root,
+            "child",
+            {
+                "workflow": {"id": "child", "name": "Child", "version": "1.0.0"},
+                "inputs": {"approval": {"type": "string", "default": ""}},
+                "steps": [
+                    {
+                        "id": "ask",
+                        "type": "gate",
+                        "message": "Ask?",
+                        "options": ["approve", "reject"],
+                        "verdict_input": "approval",
+                    }
+                ],
+            },
+        )
+
+    def _container_shapes(self, call_step: dict) -> list[tuple[str, dict]]:
+        return [
+            ("if-then", {"id": "c", "type": "if", "condition": "{{ true }}", "then": [call_step]}),
+            ("if-else", {"id": "c", "type": "if", "condition": "{{ false }}", "else": [call_step]}),
+            (
+                "switch-case",
+                {"id": "c", "type": "switch", "expression": "{{ x }}", "cases": {"fast": [call_step]}},
+            ),
+            ("switch-default", {"id": "c", "type": "switch", "expression": "{{ x }}", "default": [call_step]}),
+            ("while", {"id": "c", "type": "while", "condition": "{{ true }}", "steps": [call_step]}),
+            ("do-while", {"id": "c", "type": "do-while", "condition": "{{ true }}", "steps": [call_step]}),
+            (
+                "if-in-while",
+                {
+                    "id": "outer",
+                    "type": "while",
+                    "condition": "{{ true }}",
+                    "steps": [{"id": "inner", "type": "if", "condition": "{{ true }}", "then": [call_step]}],
+                },
+            ),
+        ]
+
+    def test_untraceable_call_inside_root_control_flow_is_refused(self):
+        self._install_verdict_child()
+        call_step = {
+            "id": "call",
+            "type": "workflow",
+            "workflow": "child",
+            "input": {"approval": "always"},
+        }
+        for label, container in self._container_shapes(call_step):
+            with self.subTest(container=label):
+                _install(
+                    self.root,
+                    "parent",
+                    {
+                        "workflow": {"id": "parent", "name": "Parent", "version": "1.0.0"},
+                        "inputs": {"approval": {"type": "string", "default": ""}},
+                        "steps": [container],
+                    },
+                )
+                support = _validate(self.root, "parent")
+                self.assertFalse(support.ok)
+                self.assertIn("call > ask", support.error)
+
+    def test_traceable_call_inside_root_control_flow_is_accepted(self):
+        self._install_verdict_child()
+        call_step = {
+            "id": "call",
+            "type": "workflow",
+            "workflow": "child",
+            "input": {"approval": "{{ inputs.approval }}"},
+        }
+        for label, container in self._container_shapes(call_step):
+            with self.subTest(container=label):
+                _install(
+                    self.root,
+                    "parent",
+                    {
+                        "workflow": {"id": "parent", "name": "Parent", "version": "1.0.0"},
+                        "inputs": {"approval": {"type": "string", "default": ""}},
+                        "steps": [container],
+                    },
+                )
+                support = _validate(self.root, "parent")
+                self.assertTrue(support.ok, support.error)
+
 
 class BoundShapeTests(unittest.TestCase):
     """A bound run is evaluated from its frozen tree, with nothing re-resolved."""
@@ -330,6 +416,41 @@ class BoundShapeTests(unittest.TestCase):
         self.assertTrue(all(node.target_resolved for node in calls))
         support = validate_shape(graph, VERSION, targets_resolved=True)
         self.assertTrue(support.ok)
+
+    def test_bound_graph_preserves_frozen_call_input_mapping_for_verdict_trace(self):
+        gate = {"id": "ask", "type": "gate", "message": "Approve?", "options": ["a", "b"], "verdict_input": "approval"}
+        child_def = {"workflow": {"id": "child", "name": "Child", "version": "1.0.0"}, "steps": [gate]}
+        gate_node = {
+            "phase": "blocked",
+            "result": {"type": "gate", "status": "paused", "output": {"message": "Approve?", "options": ["a", "b"]}},
+        }
+        for mapping, expected_ok in (({"approval": "{{ inputs.approval }}"}, True), ({"approval": "always"}, False)):
+            with self.subTest(mapping=mapping):
+                call = {"id": "call", "type": "workflow", "workflow": "child", "input": mapping}
+                branch = {"id": "branch", "type": "if", "condition": "{{ true }}", "then": [call]}
+                binding = {"workflow": "child", "definition": yaml.safe_dump(child_def, sort_keys=False), "inputs": {}}
+                call_node = {"phase": "blocked", "binding": binding, "children": [{"nodes": [gate_node]}]}
+                if_node = {
+                    "phase": "children",
+                    "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                    "children": [{"source": yaml.safe_dump([call], sort_keys=False), "nodes": [call_node]}],
+                }
+                state = {
+                    "workflow_id": "parent",
+                    "status": "paused",
+                    "current_step_id": "ask",
+                    "execution": {
+                        "version": 2,
+                        "offset": 0,
+                        "sequence": {"source": yaml.safe_dump([branch], sort_keys=False), "nodes": [if_node]},
+                    },
+                }
+                graph = graph_from_execution_tree(parse_execution(state))
+                support = validate_shape(
+                    graph, VERSION, resolve_definition=lambda wid: child_def["steps"] if wid == "child" else None,
+                    targets_resolved=True,
+                )
+                self.assertEqual(support.ok, expected_ok, support.error)
 
 
 if __name__ == "__main__":

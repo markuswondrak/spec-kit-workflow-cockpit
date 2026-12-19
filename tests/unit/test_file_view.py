@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 from tests.composition_support import write_project
 from tests.fixtures import composition as fx
@@ -267,6 +270,97 @@ class FileViewTests(unittest.TestCase):
             (self.root / "specs" / "demo" / "escape.txt").symlink_to(secret)
             with self.assertRaises(FileViewError):
                 self.build(file_path="specs/demo/escape.txt")
+
+    def test_custom_next_steps_label_and_skipped_status_in_envelope(self):
+        workflow_id = "dyn-wf"
+        run_id = rt.RUN_ID
+        wf_dir = self.root / ".specify" / "workflows" / workflow_id
+        wf_dir.mkdir(parents=True)
+        declared = {
+            "workflow": {"id": workflow_id, "name": "Dyn", "version": "1.0.0"},
+            "steps": [
+                {"id": "optional-slot", "type": "slot"},
+                {"id": "router", "type": "custom-router"},
+            ],
+        }
+        (wf_dir / "workflow.yml").write_text(yaml.safe_dump(declared, sort_keys=False), encoding="utf-8")
+        dyn_gate = {
+            "id": "dyn-gate",
+            "name": "Dynamic Gate Label",
+            "type": "gate",
+            "message": "Continue?",
+            "options": ["approve", "reject"],
+            "verdict_input": "choice",
+        }
+        state = {
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "status": "paused",
+            "current_step_id": "dyn-gate",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump(declared["steps"], sort_keys=False),
+                    "nodes": [
+                        {"phase": "done", "result": {"type": "slot", "status": "skipped"}},
+                        {
+                            "phase": "children",
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump([dyn_gate], sort_keys=False),
+                                    "nodes": [
+                                        {
+                                            "phase": "blocked",
+                                            "result": {
+                                                "type": "gate",
+                                                "status": "paused",
+                                                "output": {
+                                                    "message": "Continue?",
+                                                    "options": ["approve", "reject"],
+                                                    "choice": None,
+                                                },
+                                            },
+                                            "outcome": "paused",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "outcome": "paused",
+                        },
+                    ],
+                },
+            },
+        }
+        run_dir = self.root / ".specify" / "workflows" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "workflow.yml").write_text(yaml.safe_dump(declared, sort_keys=False), encoding="utf-8")
+        (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        rt.write_pointer(self.root, run_id, workflow_id=workflow_id)
+        rt.write_feature_directory(self.root)
+
+        envelope = self.build()
+        self.assertEqual(envelope["step"]["step_id"], "dyn-gate")
+        self.assertEqual(envelope["step"]["label"], "Dynamic Gate Label")
+        self.assertEqual(envelope["step"]["scope_path"], ["router"])
+        proj_states = {tuple(s["key"]): s for s in envelope["projection"]["states"]}
+        self.assertEqual(proj_states[("optional-slot",)]["status"], "skipped")
+        self.assertEqual(proj_states[("router", "dyn-gate")]["status"], "paused")
+
+    def test_unresolved_tree_step_payload_does_not_leak_mismatched_node_fields(self):
+        rt.live_composed(self.root, scenario="reference")
+        rt.write_feature_directory(self.root)
+        state_path = self.root / ".specify" / "workflows" / "runs" / rt.RUN_ID / "state.json"
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        raw["current_step_id"] = "publish"
+        state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        envelope = self.build()
+        self.assertEqual(envelope["step"]["step_id"], "publish")
+        self.assertEqual(envelope["step"]["scope_path"], [])
+        self.assertEqual(envelope["step"]["label"], "")
+        self.assertIsNone(envelope["step"]["status"])
+        self.assertIsNone(envelope["step"]["active"])
 
 
 if __name__ == "__main__":

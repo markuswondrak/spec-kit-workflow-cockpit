@@ -134,15 +134,19 @@ def step_payload(
     status: str | None = None
     is_active: bool | None = None
     if projection is not None:
-        key = projection.current_node_key
+        if isinstance(tree, ExecutionTree):
+            key = active.node_key if active is not None else None
+        else:
+            key = projection.current_node_key
         node_state = projection.by_key.get(key) if key is not None else None
         if node_state is not None:
             status = node_state.status
             is_active = bool(node_state.active)
-        if graph is not None and key is not None:
+        node = projection.graph.by_key.get(key) if key is not None else None
+        if node is None and graph is not None and key is not None:
             node = graph.by_key.get(key)
-            if node is not None:
-                label = node.label
+        if node is not None:
+            label = node.label
     return {
         "step_id": step_id,
         "runtime_step_id": runtime_id,
