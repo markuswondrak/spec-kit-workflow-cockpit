@@ -44,6 +44,8 @@ code to match docs.
   unused compatibility is untested complexity.
 - **Keep documentation living.** Rationale: a change that alters a documented constraint,
   boundary, or decision updates the matching document in the same commit.
+- **Do not assert literal wording in static Markdown or prompt files.** Rationale: substring checks
+  on prose test phrasing instead of behavior; test existence, structure, or executable behavior.
 
 ## Commands
 
