@@ -44,10 +44,12 @@ Cockpit reads `state.json` `execution` (version 2) as a **persisted structure** 
 - Scope paths, occurrence paths, qualified ids and the YAML source-sharing rule (a call body reads
   `binding.definition`, a fan-out item reads `template`, later loop iterations read iteration 0,
   while `if`, `switch`, and custom `next_steps` steps carry one child sequence with its own YAML
-  `source`, unchanged `scope_path`, bare `qualified_id`, and occurrence index `0`) are reproduced
-  from the persisted bytes, and every distinct YAML string is decoded once per file signature.
-- Malformed `children` shapes (non-list values, cardinality other than 1 for generic expanded
-  steps, missing `source`, or non-mapping items) produce `UNRESOLVED` rather than being dropped.
+  `source`, the same workflow scope with `scope_path` extended only by the parent step id, bare
+  `qualified_id`, and occurrence index `0`) are reproduced from the persisted bytes, and every
+  distinct YAML string is decoded once per file signature.
+- Malformed `children` shapes (non-list values, cardinality other than 1 for workflow calls or
+  generic expanded steps, missing `source`, non-mapping items, or nesting beyond the bounded depth
+  limit) produce `UNRESOLVED` rather than crashing or being dropped.
 - A `done` node with `result.status == "skipped"` (such as an unfilled `type: slot` step) projects
   as `"skipped"` rather than `"completed"`.
 - The drift risk is contained by the version guard, a single parse point, fixtures recorded from a

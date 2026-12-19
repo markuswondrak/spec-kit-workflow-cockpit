@@ -268,7 +268,7 @@ def parse(state: Mapping[str, Any]) -> ExecutionTree | UnsupportedExecution | No
         if not isinstance(sequence, Mapping):
             raise TreeError("sequence")
         root = build_root(sequence, workflow_id=root_workflow, root_offset=offset)
-    except TreeError:
+    except (TreeError, RecursionError):
         return ExecutionTree(
             version=EXECUTION_VERSION,
             offset=0,

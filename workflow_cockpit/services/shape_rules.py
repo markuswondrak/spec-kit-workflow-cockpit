@@ -20,7 +20,7 @@ checked too. Verified in the Spec Kit 1.1.3 engine sources and by recorded runs:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -252,7 +252,7 @@ def _declared_steps(graph: ControlFlowGraph) -> tuple[dict[str, Any], ...]:
             step["verdict_input"] = node.verdict_input
         if node.is_call and node.target:
             step["workflow"] = node.target
-            if isinstance(node.input_mapping, dict):
+            if isinstance(node.input_mapping, Mapping):
                 step["input"] = node.input_mapping
         steps.append(step)
     return tuple(steps)

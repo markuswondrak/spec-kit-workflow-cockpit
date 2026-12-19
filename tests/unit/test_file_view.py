@@ -347,6 +347,21 @@ class FileViewTests(unittest.TestCase):
         self.assertEqual(proj_states[("optional-slot",)]["status"], "skipped")
         self.assertEqual(proj_states[("router", "dyn-gate")]["status"], "paused")
 
+    def test_unresolved_tree_step_payload_does_not_leak_mismatched_node_fields(self):
+        rt.live_composed(self.root, scenario="reference")
+        rt.write_feature_directory(self.root)
+        state_path = self.root / ".specify" / "workflows" / "runs" / rt.RUN_ID / "state.json"
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        raw["current_step_id"] = "publish"
+        state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        envelope = self.build()
+        self.assertEqual(envelope["step"]["step_id"], "publish")
+        self.assertEqual(envelope["step"]["scope_path"], [])
+        self.assertEqual(envelope["step"]["label"], "")
+        self.assertIsNone(envelope["step"]["status"])
+        self.assertIsNone(envelope["step"]["active"])
+
 
 if __name__ == "__main__":
     unittest.main()

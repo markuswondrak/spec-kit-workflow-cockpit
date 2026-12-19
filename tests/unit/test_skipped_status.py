@@ -65,6 +65,51 @@ class SkippedStatusTests(unittest.TestCase):
         _heading, content = outcome_summary(snapshot, "Press Enter to close.")
         self.assertIn("2 completed   1 skipped", content.plain)
 
+    def test_skipped_slot_inside_completed_if_and_blocked_aborted_status(self):
+        inner = [
+            {"id": "s1", "type": "shell"},
+            {"id": "s2", "type": "slot", "name": "Optional"},
+        ]
+        branch = {"id": "branch", "type": "if", "condition": "{{ true }}", "then": inner}
+        aborted = {"id": "stopped", "type": "gate"}
+        pending = {"id": "later", "type": "shell"}
+        state = {
+            "workflow_id": "wf",
+            "status": "aborted",
+            "current_step_id": "stopped",
+            "execution": {
+                "version": 2,
+                "offset": 0,
+                "sequence": {
+                    "source": yaml.safe_dump([branch, aborted, pending], sort_keys=False),
+                    "nodes": [
+                        {
+                            "phase": "done",
+                            "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                            "children": [
+                                {
+                                    "source": yaml.safe_dump(inner, sort_keys=False),
+                                    "nodes": [
+                                        {"phase": "done", "result": {"type": "shell", "status": "completed"}},
+                                        {"phase": "done", "result": {"type": "slot", "status": "skipped"}},
+                                    ],
+                                }
+                            ],
+                        },
+                        {"phase": "blocked", "result": {"type": "gate", "status": "aborted"}, "outcome": "aborted"},
+                        {"phase": "ready"},
+                    ],
+                },
+            },
+        }
+        tree = et.parse(state)
+        graph = graph_from_execution_tree(tree)
+        proj = GraphProjector().project_tree(graph, tree, {})
+        self.assertEqual(proj.by_key[("branch", "s1")].status, "completed")
+        self.assertEqual(proj.by_key[("branch", "s2")].status, "skipped")
+        self.assertEqual(proj.by_key[("stopped",)].status, "aborted")
+        self.assertEqual(proj.by_key[("later",)].status, "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

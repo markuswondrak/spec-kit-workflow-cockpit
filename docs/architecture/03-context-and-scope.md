@@ -134,7 +134,8 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
   persisted tree of the root and called scopes, with a YAML `source` string zipped against a
   parallel `nodes` list of `phase`/`active`/`result`/`outcome` records, one frozen definition per
   bound `type: workflow` call, and single-sequence `children` expansions for `if`, `switch`, and
-  custom `next_steps` steps (own YAML `source`, unchanged `scope_path`, bare `qualified_id`).
+  custom `next_steps` steps (own YAML `source`, same workflow scope with `scope_path` extended only
+  by the parent step id, bare `qualified_id`).
   Cockpit reads it as a persisted structure
   ([ADR 0015](../decisions/0015-read-the-persisted-execution-tree.md)): only version 2 is
   interpreted, an absent `execution` is a legacy run, `done` leaves with

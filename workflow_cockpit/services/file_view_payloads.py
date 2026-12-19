@@ -134,7 +134,10 @@ def step_payload(
     status: str | None = None
     is_active: bool | None = None
     if projection is not None:
-        key = projection.current_node_key
+        if isinstance(tree, ExecutionTree):
+            key = active.node_key if active is not None else None
+        else:
+            key = projection.current_node_key
         node_state = projection.by_key.get(key) if key is not None else None
         if node_state is not None:
             status = node_state.status

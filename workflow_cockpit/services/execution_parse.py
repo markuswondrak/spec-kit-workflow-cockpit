@@ -34,6 +34,10 @@ class TreeError(Exception):
     """The persisted structure cannot be read as an execution tree."""
 
 
+#: Maximum supported nesting depth of persisted child sequences.
+MAX_TREE_DEPTH = 128
+
+
 def build_root(
     sequence: Mapping[str, Any],
     *,
@@ -49,6 +53,7 @@ def build_root(
         enclosing=(),
         cache={},
         root_offset=root_offset,
+        depth=0,
     )
 
 
@@ -92,13 +97,16 @@ def _build_sequence(
     base_scope: tuple[Any, ...],
     base_occurrence: tuple[Any, ...],
     enclosing: tuple[str, ...],
-    cache: dict[str, Any],
+    cache: dict[tuple[str, str], Any],
     qualifier: tuple[str, int, bool] | None = None,
     root_offset: int = 0,
     steps: tuple[Mapping[str, Any], ...] | None = None,
     root_scope: bool = True,
+    depth: int = 0,
 ) -> SequenceNode:
     """Build one sequence, decoding its own or inherited step list."""
+    if depth > MAX_TREE_DEPTH:
+        raise TreeError("depth")
     if steps is None:
         source = sequence.get("source")
         if source is None and qualifier is None:
@@ -140,6 +148,7 @@ def _build_sequence(
             enclosing=enclosing,
             cache=cache,
             root_scope=root_scope,
+            depth=depth,
         )
         built.append(
             StepNode(
@@ -174,16 +183,17 @@ def _kind(step: Mapping[str, Any]) -> str:
     return raw if isinstance(raw, str) and raw else "command"
 
 
-def _decode_cached(source: Any, cache: dict[str, Any]) -> tuple[Mapping[str, Any], ...]:
+def _decode_cached(source: Any, cache: dict[tuple[str, str], Any]) -> tuple[Mapping[str, Any], ...]:
     """Decode each distinct YAML string exactly once per parse."""
     if source is None:
         raise TreeError("source")
     if not isinstance(source, str):
         raise TreeError("source")
-    cached = cache.get(source)
+    key = ("steps", source)
+    cached = cache.get(key)
     if cached is None:
         cached = _decode_steps(source)
-        cache[source] = cached
+        cache[key] = cached
     return cached
 
 
@@ -195,8 +205,9 @@ def _build_children(
     scope_path: tuple[Any, ...],
     occurrence_path: tuple[Any, ...],
     enclosing: tuple[str, ...],
-    cache: dict[str, Any],
+    cache: dict[tuple[str, str], Any],
     root_scope: bool = True,
+    depth: int = 0,
 ) -> tuple[tuple[SequenceNode, ...], Binding | None]:
     """Build the child sequences and the binding of one node.
 
@@ -234,6 +245,8 @@ def _build_children(
             if binding is not None:
                 raise TreeError("binding without children")
             return (), binding
+        if len(children) != 1 or not isinstance(children[0], Mapping):
+            raise TreeError("workflow children")
         child_steps = _steps_from_definition(binding.definition if binding is not None else None)
         built = _build_sequence(
             children[0],
@@ -244,6 +257,7 @@ def _build_children(
             cache=cache,
             steps=child_steps,
             root_scope=False,
+            depth=depth + 1,
         )
         return (built,), binding
 
@@ -257,9 +271,11 @@ def _build_children(
         item_step: dict[str, Any] = {"id": "item", **dict(decoded_template)}
         built_items: list[SequenceNode] = []
         for item_index, child in enumerate(children):
+            if not isinstance(child, Mapping):
+                raise TreeError("fan-out children")
             built_items.append(
                 _build_sequence(
-                    child if isinstance(child, Mapping) else {},
+                    child,
                     workflow_id=workflow_id,
                     base_scope=(*scope_path, item_index),
                     base_occurrence=(*occurrence_path, "item", item_index),
@@ -268,6 +284,7 @@ def _build_children(
                     qualifier=(_step_id(step), item_index, True),
                     steps=(item_step,),
                     root_scope=root_scope,
+                    depth=depth + 1,
                 )
             )
         return tuple(built_items), None
@@ -278,9 +295,10 @@ def _build_children(
         built_iterations: list[SequenceNode] = []
         first_steps: tuple[Mapping[str, Any], ...] | None = None
         for iteration, child in enumerate(children):
-            child_mapping = child if isinstance(child, Mapping) else {}
+            if not isinstance(child, Mapping):
+                raise TreeError("loop children")
             built = _build_sequence(
-                child_mapping,
+                child,
                 workflow_id=workflow_id,
                 base_scope=(*scope_path, iteration),
                 base_occurrence=(*occurrence_path, iteration),
@@ -289,9 +307,10 @@ def _build_children(
                 qualifier=(_step_id(step), iteration, False),
                 steps=first_steps,
                 root_scope=root_scope,
+                depth=depth + 1,
             )
             if first_steps is None:
-                first_steps = _child_step_configs(child_mapping, cache)
+                first_steps = _child_step_configs(child, cache)
             built_iterations.append(built)
         return tuple(built_iterations), None
 
@@ -306,6 +325,7 @@ def _build_children(
             enclosing=enclosing,
             cache=cache,
             root_scope=root_scope,
+            depth=depth + 1,
         )
         return (built,), None
 
@@ -313,7 +333,7 @@ def _build_children(
 
 
 def _child_step_configs(
-    sequence: Mapping[str, Any], cache: dict[str, Any]
+    sequence: Mapping[str, Any], cache: dict[tuple[str, str], Any]
 ) -> tuple[Mapping[str, Any], ...]:
     source = sequence.get("source")
     if source is None:
@@ -326,10 +346,11 @@ def _step_id(step: Mapping[str, Any]) -> str:
     return raw if isinstance(raw, str) and raw else ""
 
 
-def _decode_mapping(source: Any, cache: dict[str, Any]) -> Mapping[str, Any]:
+def _decode_mapping(source: Any, cache: dict[tuple[str, str], Any]) -> Mapping[str, Any]:
     if not isinstance(source, str):
         raise TreeError("definition source")
-    cached = cache.get(source)
+    key = ("mapping", source)
+    cached = cache.get(key)
     if cached is None:
         try:
             data = yaml.safe_load(source)
@@ -338,5 +359,5 @@ def _decode_mapping(source: Any, cache: dict[str, Any]) -> Mapping[str, Any]:
         if not isinstance(data, Mapping):
             raise TreeError("definition")
         cached = _frozen(data)
-        cache[source] = cached
+        cache[key] = cached
     return cached

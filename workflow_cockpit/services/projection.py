@@ -133,6 +133,8 @@ def tree_node_status(node: StepNode) -> str:
             return "paused"
         if status == "failed":
             return "failed"
+        if status == "aborted":
+            return "aborted"
         if status == "completed":
             return "completed"
         return "blocked"

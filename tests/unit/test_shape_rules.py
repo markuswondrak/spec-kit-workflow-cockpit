@@ -417,6 +417,41 @@ class BoundShapeTests(unittest.TestCase):
         support = validate_shape(graph, VERSION, targets_resolved=True)
         self.assertTrue(support.ok)
 
+    def test_bound_graph_preserves_frozen_call_input_mapping_for_verdict_trace(self):
+        gate = {"id": "ask", "type": "gate", "message": "Approve?", "options": ["a", "b"], "verdict_input": "approval"}
+        child_def = {"workflow": {"id": "child", "name": "Child", "version": "1.0.0"}, "steps": [gate]}
+        gate_node = {
+            "phase": "blocked",
+            "result": {"type": "gate", "status": "paused", "output": {"message": "Approve?", "options": ["a", "b"]}},
+        }
+        for mapping, expected_ok in (({"approval": "{{ inputs.approval }}"}, True), ({"approval": "always"}, False)):
+            with self.subTest(mapping=mapping):
+                call = {"id": "call", "type": "workflow", "workflow": "child", "input": mapping}
+                branch = {"id": "branch", "type": "if", "condition": "{{ true }}", "then": [call]}
+                binding = {"workflow": "child", "definition": yaml.safe_dump(child_def, sort_keys=False), "inputs": {}}
+                call_node = {"phase": "blocked", "binding": binding, "children": [{"nodes": [gate_node]}]}
+                if_node = {
+                    "phase": "children",
+                    "result": {"type": "if", "status": "completed", "output": {"condition_result": True}},
+                    "children": [{"source": yaml.safe_dump([call], sort_keys=False), "nodes": [call_node]}],
+                }
+                state = {
+                    "workflow_id": "parent",
+                    "status": "paused",
+                    "current_step_id": "ask",
+                    "execution": {
+                        "version": 2,
+                        "offset": 0,
+                        "sequence": {"source": yaml.safe_dump([branch], sort_keys=False), "nodes": [if_node]},
+                    },
+                }
+                graph = graph_from_execution_tree(parse_execution(state))
+                support = validate_shape(
+                    graph, VERSION, resolve_definition=lambda wid: child_def["steps"] if wid == "child" else None,
+                    targets_resolved=True,
+                )
+                self.assertEqual(support.ok, expected_ok, support.error)
+
 
 if __name__ == "__main__":
     unittest.main()
