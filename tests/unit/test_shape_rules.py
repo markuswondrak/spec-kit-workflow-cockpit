@@ -302,6 +302,92 @@ class ShapeMatrixTests(unittest.TestCase):
         self.assertIn("cannot be decided", support.error)
         self.assertIn("call > ask", support.error)
 
+    def _install_verdict_child(self):
+        _install(
+            self.root,
+            "child",
+            {
+                "workflow": {"id": "child", "name": "Child", "version": "1.0.0"},
+                "inputs": {"approval": {"type": "string", "default": ""}},
+                "steps": [
+                    {
+                        "id": "ask",
+                        "type": "gate",
+                        "message": "Ask?",
+                        "options": ["approve", "reject"],
+                        "verdict_input": "approval",
+                    }
+                ],
+            },
+        )
+
+    def _container_shapes(self, call_step: dict) -> list[tuple[str, dict]]:
+        return [
+            ("if-then", {"id": "c", "type": "if", "condition": "{{ true }}", "then": [call_step]}),
+            ("if-else", {"id": "c", "type": "if", "condition": "{{ false }}", "else": [call_step]}),
+            (
+                "switch-case",
+                {"id": "c", "type": "switch", "expression": "{{ x }}", "cases": {"fast": [call_step]}},
+            ),
+            ("switch-default", {"id": "c", "type": "switch", "expression": "{{ x }}", "default": [call_step]}),
+            ("while", {"id": "c", "type": "while", "condition": "{{ true }}", "steps": [call_step]}),
+            ("do-while", {"id": "c", "type": "do-while", "condition": "{{ true }}", "steps": [call_step]}),
+            (
+                "if-in-while",
+                {
+                    "id": "outer",
+                    "type": "while",
+                    "condition": "{{ true }}",
+                    "steps": [{"id": "inner", "type": "if", "condition": "{{ true }}", "then": [call_step]}],
+                },
+            ),
+        ]
+
+    def test_untraceable_call_inside_root_control_flow_is_refused(self):
+        self._install_verdict_child()
+        call_step = {
+            "id": "call",
+            "type": "workflow",
+            "workflow": "child",
+            "input": {"approval": "always"},
+        }
+        for label, container in self._container_shapes(call_step):
+            with self.subTest(container=label):
+                _install(
+                    self.root,
+                    "parent",
+                    {
+                        "workflow": {"id": "parent", "name": "Parent", "version": "1.0.0"},
+                        "inputs": {"approval": {"type": "string", "default": ""}},
+                        "steps": [container],
+                    },
+                )
+                support = _validate(self.root, "parent")
+                self.assertFalse(support.ok)
+                self.assertIn("call > ask", support.error)
+
+    def test_traceable_call_inside_root_control_flow_is_accepted(self):
+        self._install_verdict_child()
+        call_step = {
+            "id": "call",
+            "type": "workflow",
+            "workflow": "child",
+            "input": {"approval": "{{ inputs.approval }}"},
+        }
+        for label, container in self._container_shapes(call_step):
+            with self.subTest(container=label):
+                _install(
+                    self.root,
+                    "parent",
+                    {
+                        "workflow": {"id": "parent", "name": "Parent", "version": "1.0.0"},
+                        "inputs": {"approval": {"type": "string", "default": ""}},
+                        "steps": [container],
+                    },
+                )
+                support = _validate(self.root, "parent")
+                self.assertTrue(support.ok, support.error)
+
 
 class BoundShapeTests(unittest.TestCase):
     """A bound run is evaluated from its frozen tree, with nothing re-resolved."""

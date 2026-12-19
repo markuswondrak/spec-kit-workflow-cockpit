@@ -245,7 +245,7 @@ def _declared_steps(graph: ControlFlowGraph) -> tuple[dict[str, Any], ...]:
     """
     steps: list[dict[str, Any]] = []
     for node in graph.nodes:
-        if len(node.scope_path) > 1:
+        if "workflow" in ancestor_types(graph, node):
             continue
         step: dict[str, Any] = {"id": node.id, "type": node.type}
         if node.verdict_input:
