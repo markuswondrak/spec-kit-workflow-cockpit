@@ -3,6 +3,7 @@
 import asyncio
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from tests.composition_support import composed_snapshot, state_data, timings_for, tree_graph
@@ -52,14 +53,14 @@ class RunwayScopeTests(unittest.IsolatedAsyncioTestCase):
     async def test_paused_run_expands_the_call_and_marks_the_active_child(self):
         def check(screen):
             rows = rows_of(screen)
-            self.assertIn("review-release", rows)
+            self.assertIn("review-release", str(screen.query_one("#workflow-name").render()))
             self.assertIn("review-release>draft", rows)
             self.assertIn("review-release>review", rows)
             self.assertIn("review-release>publish-notes", rows)
-            self.assertIn("build", rows)
-            self.assertIn("[x]", rows["build"])
-            self.assertIn("[!]", rows["review-release>review"])
-            self.assertIn("review-release", rows["review-release>review"])
+            self.assertNotIn("build", rows)
+            self.assertIn("✓", rows["review-release>draft"])
+            self.assertIn("◆", rows["review-release>review"])
+            self.assertNotIn("review-release", rows["review-release>review"])
             self.assertIn("gate", rows["review-release>review"])
 
         await self._render(composed_snapshot("reference"), check)
@@ -68,7 +69,7 @@ class RunwayScopeTests(unittest.IsolatedAsyncioTestCase):
         def check(screen):
             rows = rows_of(screen)
             self.assertIn("dyn-call", rows)
-            self.assertIn("target not yet resolved", rows["dyn-call"])
+            self.assertIn("unresolved", rows["dyn-call"])
             self.assertNotIn("dyn-call>publish", rows)
 
         await self._render(composed_snapshot("dynamic-target"), check)
@@ -76,15 +77,29 @@ class RunwayScopeTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_child_is_attributed_to_the_child_with_its_scope(self):
         def check(screen):
             rows = rows_of(screen)
-            self.assertIn("[X]", rows["broken-call>boom"])
-            self.assertIn("broken-call", rows["broken-call>boom"])
-            self.assertIn("[X]", rows["broken-call"])
+            self.assertIn("×", rows["broken-call>boom"])
+            self.assertIn("broken-call", str(screen.query_one("#workflow-name").render()))
+            self.assertNotIn("broken-call", rows["broken-call>boom"])
 
         await self._render(composed_snapshot("failed-child"), check)
+
+    async def test_runway_follows_call_entry_and_exit_without_expanding_sibling_calls(self):
+        projection = projection_for("depth2")
+
+        def visible(key):
+            current = replace(projection, current_node_id=key[-1], current_node_key=key)
+            return [row.full_label for row in render_runway(current)]
+
+        self.assertEqual(visible(("build",)), ["build", "middle-call", "publish"])
+        self.assertEqual(visible(("middle-call", "middle-prep")), ["middle-prep", "inner-call"])
+        self.assertEqual(visible(projection.current_node_key), ["deep-draft", "deep-review"])
+        self.assertEqual(visible(("publish",)), ["build", "middle-call", "publish"])
 
     async def test_completed_run_shows_scopes_completed_and_nothing_active(self):
         projection = projection_for("loop-twice")
         rows = {row.key: row for row in render_runway(projection)}
+        self.assertIn(("notes-loop", 0, "notes-call"), rows)
+        self.assertNotIn(("notes-loop", 0, "notes-call", "draft"), rows)
         self.assertTrue(all(not row.active for row in rows.values()))
         self.assertIn("completed", {row.status for row in rows.values()})
 

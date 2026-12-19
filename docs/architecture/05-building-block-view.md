@@ -119,15 +119,18 @@ flowchart TB
 | Component | Responsibility |
 |---|---|
 | `CockpitApp` | Textual application and screen routing. |
-| Screens | Preflight, Launch, Cockpit, Confirm, Help; a resize guard replaces the layout below 88 x 36. |
-| `HeaderRail` | Product, state, branch, elapsed, workflow, run ID, an `ADOPTED` marker for an adopted run, and a `VIEW ONLY` badge in inspect mode. |
+| Screens | Preflight, Launch, Cockpit, `StepInspector`, Confirm, Aborting, Help; a resize guard replaces the layout below 88 x 36. |
+| `HeaderRail` | Product, word-only run state, branch, active style (and fallback notice), elapsed, run ID, an `ADOPTED` marker for an adopted run, and a `VIEW ONLY` badge in inspect mode. |
 | `ExistingRunsList` | Compact, subordinate launch-screen list of discovered run descriptors with an explicit empty state. |
-| `Runway` | Scrollable control-flow graph with runtime overlay. |
-| `Focus` | State, Files, Gate, and Outcome surfaces showing feature-file content. |
+| `Runway` | Scrollable control-flow graph with runtime overlay; collapses nested calls to the active workflow scope with a workflow/scope breadcrumb (`#workflow-name`). |
+| `StepInspector` (`ui/screens/inspector.py`) | Read-only modal tree of the projected run steps at open, showing per-step scope path, status, attempts, duration, and call target details. |
+| `CommandsMixin` (`ui/screens/commands.py`) | Context-aware `CommandRail` shortcut derivation and run-local `CommandPalette` (`Ctrl+P`) search over valid cockpit actions, including confirmed gate choices. |
+| `Focus` | State, Files, Gate, Output (including `z` output zoom), and Outcome surfaces showing feature-file content. |
+| `outcome_summary` (`ui/screens/summary.py`) | Terminal focus summary from the run outcome and persisted step timings (completion/skip counts and top-3 longest non-call steps). |
 | `GateDecisionBar` | Gate decision affordance: equal-weight buttons for 1-3 declared choices or one compact select for 4+; tracks the selection across refresh. |
 | `MarkdownDocumentView` | Read-only formatted rendering of Markdown feature files; other text keeps the plain viewer. |
-| `EngineOutput` | Bounded, read-only `RichLog` fed from the supervisor. |
-| `CommandRail` | Actions valid in the current state, including the advertised gate decision shortcuts. |
+| `EngineOutput` | Bounded, read-only `RichLog` fed from the supervisor, with output freshness, newest-paragraph accent, and full-width zoom (`z`) reflow. |
+| `CommandRail` | Actions valid in the current state, including advertised gate decision shortcuts and responsive pruning alongside transient feedback. |
 | `CockpitViewModel` | Map `RunSnapshot` to renderable state; preserve selection, focus, and scroll across refreshes. |
 | `LaunchScreen` start path | Consult the shared `StartGuard` before starting, so the TUI refuses a non-terminal current run with adopt-or-abort guidance (the only Textual behavior change in issue 006). |
 | `ThemeBridge` | Map the resolved styling template to a registered Textual `Theme`. |

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..services.graph import resolve_declared_id
+from rich.cells import cell_len, set_cell_size
+
+from ..services.graph import GraphNode, resolve_declared_id
 from ..services.projection import GraphProjection, NodeState
 from ..services.snapshot import GateState, OutcomeKind, RunSnapshot
 from ..session.resume import ResumeDecision
@@ -46,8 +48,16 @@ def format_duration(seconds: float) -> str:
     return f"({format_elapsed(seconds)})"
 
 
-TAIL_COLUMN = 8
-"""Fixed width of the gate/attempt tail that follows a label."""
+STEP_MARKERS = {
+    "pending": "·",
+    "running": "▶",
+    "paused": "◆",
+    "completed": "✓",
+    "skipped": "-",
+    "failed": "×",
+    "aborted": "/",
+    "blocked": "!",
+}
 
 
 @dataclass(frozen=True)
@@ -307,98 +317,124 @@ def _tail_truncate(value: str, limit: int) -> str:
     Tail truncation keeps the leading identifier (e.g. ``assessment-...``) that
     distinguishes sibling steps, unlike middle truncation which drops it.
     """
-    if len(value) <= limit:
+    if cell_len(value) <= limit:
         return value
     if limit <= 3:
-        return value[:limit]
-    return value[: limit - 3] + "..."
+        return set_cell_size(value, limit)
+    return set_cell_size(value, limit - 3) + "..."
 
 
-def _row_key(node) -> tuple:
-    return node.key if node.key else (node.id,)
+def current_key(projection: GraphProjection) -> tuple:
+    key = projection.current_node_key or ((projection.current_node_id,) if projection.current_node_id else ())
+    # A flat run identifies an inline body step by bare id, even within a loop.
+    if len(key) == 1 and key not in projection.graph.by_key:
+        return next((state.key for state in projection.nodes if state.active and state.id == key[0]), key)
+    return key
+
+
+def active_call(projection: GraphProjection) -> GraphNode | None:
+    """A call itself belongs to the parent scope until a child is current."""
+    key = current_key(projection)
+    return max(
+        (call for call in projection.graph.calls if len(call.key) < len(key) and key[:len(call.key)] == call.key),
+        key=lambda call: len(call.key),
+        default=None,
+    )
+
+
+def _scope_nodes(projection: GraphProjection):
+    scope = active_call(projection)
+    root = scope.key if scope else ()
+    depth = scope.depth + 1 if scope else 0
+    # The graph is in preorder. Skip a nested call's body, not its inline siblings.
+    collapsed = None
+    for node in projection.graph.nodes:
+        if node.key[:len(root)] != root or node.key == root:
+            continue
+        if collapsed and node.key[:len(collapsed)] == collapsed:
+            continue
+        collapsed = node.key if node.is_call else None
+        yield node, max(0, node.depth - depth)
 
 
 def render_runway(projection: GraphProjection | None, *, width: int = 36) -> list[RunwayRow]:
     """Render graph data into stable, terminal-sized runway rows."""
     if projection is None:
         return []
-    states = projection.by_key or projection.by_id
-    current_key = projection.current_node_key
-    first_in_branch: set[tuple[str | None, str | None]] = set()
+    states = projection.by_key
+    current = current_key(projection)
+    first_in_branch = set()
     rows: list[RunwayRow] = []
-    for node in projection.graph.nodes:
-        key = _row_key(node)
-        state = states.get(key) or states.get(node.id) or NodeState(id=node.id, key=key)
-        branch_key = (node.parent_id, node.branch)
+    for node, depth in _scope_nodes(projection):
+        key = node.key
+        state = states.get(key) or NodeState(id=node.id, key=key)
+        branch_key = (node.parent_key, node.branch)
         connector = ""
         if node.branch:
-            connector = "+-- " if branch_key not in first_in_branch else "|   "
+            connector = "├ " if branch_key not in first_in_branch else "│ "
             first_in_branch.add(branch_key)
-        prefix = "  " * node.depth + connector
-        marker = {
-            "pending": "[ ]",
-            "running": "[>]",
-            "paused": "[!]",
-            "completed": "[x]",
-            "skipped": "[-]",
-            "failed": "[X]",
-            "aborted": "[/]",
-            "blocked": "[!]",
-        }.get(state.status, "[ ]")
+        prefix = "  " * min(depth, 4) + connector
+        is_current = key == current
+        marker = "▶" if is_current and state.status == "pending" else STEP_MARKERS.get(state.status, "·")
         meta: list[str] = []
         if node.gate:
             meta.append("gate")
-        if node.is_call and not node.target_resolved:
-            meta.append("target not yet resolved")
+        if node.is_call:
+            meta.append("call" if node.target_resolved else "unresolved")
         if state.handled:
             meta.append("handled")
         if state.attempts > 1:
             meta.append(f"#{state.attempts}")
-        scope_path = " > ".join(str(part) for part in key)
-        if len(key) > 1:
-            meta.append("in " + " > ".join(str(part) for part in key[:-1]))
-        active = state.active or (current_key is not None and key == current_key)
-        is_current = current_key is not None and key == current_key
-        if not is_current and len(key) == 1 and projection.current_node_id is not None:
-            is_current = node.id == projection.current_node_id
         show_duration = (
             state.duration_seconds is not None
             and not node.gate
             and (is_current or state.status == "completed")
         )
-        tail = ("  " + "  ".join(meta)) if meta else ""
+        tail = ("  " + " ".join(meta)) if meta else ""
         duration = format_duration(state.duration_seconds) if show_duration else ""
         # The elapsed value is right-aligned to the row's trailing edge, so its
         # columns are reserved out of the label budget and the row never grows
         # past `width`.
+        if len(prefix) + len(tail) + 10 > width:
+            prefix = ""
+        max_tail = max(0, width - len(prefix) - 6)
+        kept = list(meta)
+        while kept and len("  " + " ".join(kept)) > max_tail:
+            kept.pop()
+        tail = ("  " + " ".join(kept)) if kept else ""
         fixed = len(prefix) + len(marker) + 1 + len(tail)
         duration_width = len(duration) + 1 if duration else 0
         if duration and fixed + duration_width + 8 > width:
             duration = ""
             duration_width = 0
-        label_width = max(8, width - fixed - duration_width)
-        label = _tail_truncate(node.label, label_width).ljust(label_width)
+        label_width = max(0, width - fixed - duration_width)
+        label = set_cell_size(_tail_truncate(" ".join(node.label.split()), label_width), label_width)
         body = f"{prefix}{marker} {label}{tail}"
         if duration:
-            body += " " * max(1, width - len(body) - len(duration)) + duration
+            body += " " + duration
         rows.append(
             RunwayRow(
                 node.id if len(key) == 1 else ">".join(str(part) for part in key),
                 body,
                 state.status,
-                active,
+                state.active or is_current,
                 node.label,
                 key=key,
-                scope_path=scope_path,
+                scope_path=node.display_scope_path,
                 handled=state.handled,
             )
         )
     return rows
 
 
+def header_status(snapshot: RunSnapshot) -> str:
+    if snapshot.awaiting_decision and snapshot.gate is not None and snapshot.gate.state is not GateState.SUBMITTED:
+        return "awaiting"
+    return snapshot.status
+
+
 def header_fields(snapshot: RunSnapshot) -> dict[str, str]:
-    status = "awaiting" if snapshot.awaiting_decision else snapshot.status
-    _symbol, word = state_grammar(status)
+    _symbol, word = state_grammar(header_status(snapshot))
     return {
         "word": word,
         "branch": snapshot.branch or "unknown",

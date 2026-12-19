@@ -126,6 +126,24 @@ not check agent authentication or whether all workflow commands are installed.
 To target a project from elsewhere, pass `--project /path/to/project`. To use a particular engine
 installation, pass `--specify /path/to/specify`. Both options also work with `--check`.
 
+### Cockpit shortcuts
+
+The Runway follows the innermost active workflow call. Its breadcrumb replaces the outer
+steps until execution returns to the parent. The count covers the whole projected graph,
+not just the visible scope.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+P` | Search actions available for this run. Decisions still require confirmation. |
+| `i` | Inspect a snapshot of the full step tree. Use arrows to navigate, Space to fold or expand, Esc to return. |
+| `z` | Focus Engine Output across the full width. Press again to restore the previous view. |
+| `l` / `e` | Show output (at a gate: cycle split and full views) / return to the default view. |
+| `End` / `y` | Follow the output tail / copy retained output. |
+| `s` / `?` | Show full branch and run details / open the field guide. |
+
+The highlighted paragraph and **Last output** age show recent output observed by Cockpit.
+They do not indicate engine progress. A new gate or outcome takes priority over output focus.
+
 ### Run Context for Your Agent
 
 At start, Cockpit installs its bundled `cockpit-run-context` skill into your project's agent so it

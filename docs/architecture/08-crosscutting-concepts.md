@@ -212,7 +212,7 @@ or alter a run. A template that is missing any of the ten required roles is reje
 `cockpit` is used with a non-fatal notice.
 
 Correct: templates change colors only; layout, wording, controls, and behavior are identical under
-every template, and color never carries meaning without a symbol and word.
+every template, and color never carries meaning without explicit text or a symbol.
 
 Incorrect:
 
@@ -223,10 +223,12 @@ if template.name == "opencode":   # NO: behavior must not branch on the active t
 
 ## Accessibility
 
-- Every state has a symbol and a word; color is redundant.
+- Every state carries explicit text or a symbol (word-only in the header; step markers in the
+  Runway and Step Inspector); color is never the sole carrier of meaning.
 - All controls are keyboard reachable and help is available in-app (`?`).
 - Long paths use middle truncation; the full value is reachable in Focus.
-- Critical symbols remain ASCII.
+- Critical UI markers use standard Unicode symbols (`· ▶ ◆ ✓ × / !`, `├`/`│`) paired with clear
+  wording rather than relying on strict ASCII-only glyphs.
 
 ## Testing seams
 

@@ -92,18 +92,14 @@ class ReviewMixin:
             "hold": palette.hold,
             "paper": palette.paper,
         }.get(decision.tone, palette.fog)
-        phase = "running" if snapshot.process_live else "paused"
-        parts: list = [
-            (f"{step_label}   /   engine {phase}\n\n", palette.paper),
-        ]
+        phase = snapshot.engine_status or snapshot.status
+        parts: list = [(decision.message + "\n", f"bold {palette.paper}")]
         if decision.scope_line:
-            parts.append((decision.scope_line + "\n\n", palette.cold))
-        parts.extend(
-            [
-                (decision.message + "\n\n", palette.hold),
-                (decision.notice + "\n\n", tone),
-            ]
-        )
+            parts.append((decision.scope_line, palette.cold))
+        else:
+            parts.append((step_label, palette.cold))
+        parts.append((f"   engine {phase}\n", palette.fog))
+        parts.append((decision.notice + "\n", tone))
         diagnostic = self._diagnostic or snapshot.diagnostic
         if diagnostic:
             parts.append((diagnostic + "\n\n", palette.fault))
@@ -112,7 +108,7 @@ class ReviewMixin:
         elif snapshot.context_path:
             parts.append(("context ", palette.fog))
             parts.append((snapshot.context_path + "\n", palette.cold))
-            parts.append((SKILL_GUIDANCE + "\n\n", palette.fog))
+            parts.append((SKILL_GUIDANCE, palette.fog))
         self.query_one("#overview-content", Static).update(Text.assemble(*parts))
         self.query_one("#decide-hint", Static).update(Text.assemble((decision.hint, palette.fog)))
         self._render_review_status(snapshot)

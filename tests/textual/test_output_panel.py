@@ -1,7 +1,10 @@
 import unittest
 
+from rich.style import Style
+
 from tests.support import FakeSession, StyledApp
 from workflow_cockpit.services.snapshot import GateSnapshot, GateState
+from workflow_cockpit.ui.palette import palette
 from workflow_cockpit.ui.screens.cockpit import CockpitScreen
 from workflow_cockpit.ui.widgets import TRUNCATION_MARKER, EngineOutput
 
@@ -109,6 +112,39 @@ class EngineOutputPanelTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("y")
             await pilot.pause()
             self.assertEqual(self.app.clipboard, "sentinel")
+
+    async def test_collapsed_output_does_not_horizontally_overflow(self):
+        session = FakeSession(status="paused")
+        session.gate = paused_gate(state=GateState.READY, token="t")
+        session.output_lines = ["a" * 100, "b" * 120]
+        async with self.app.run_test(size=(120, 40)) as pilot:
+            self.app.push_screen(CockpitScreen(session))
+            await pilot.pause()
+            log = self.app.screen.query_one(EngineOutput).log()
+            self.assertEqual(log.max_scroll_x, 0)
+            self.assertLessEqual(log.virtual_size.width, log.scrollable_content_region.width)
+
+    async def test_output_log_highlights_newest_paragraph_with_cap_and_blanks(self):
+        accent = Style(bgcolor=palette.deck).bgcolor
+        cases = (
+            ("blank separation", ["old-1", "old-2", "", "new-1", "new-2"], [False, False, False, True, True]),
+            ("five line cap", ["l1", "l2", "l3", "l4", "l5", "l6"], [False, True, True, True, True, True]),
+            ("trailing blanks", ["old", "", "new-1", "new-2", "", ""], [False, False, True, True, False, False]),
+        )
+        for label, lines, expected in cases:
+            with self.subTest(case=label):
+                app = StyledApp()
+                session = FakeSession(status="running")
+                session.output_lines = list(lines)
+                async with app.run_test(size=(120, 40)) as pilot:
+                    app.push_screen(CockpitScreen(session))
+                    await pilot.pause()
+                    log = app.screen.query_one(EngineOutput).log()
+                    highlighted = [
+                        any(seg.style is not None and seg.style.bgcolor == accent for seg in log.render_line(y))
+                        for y in range(len(lines))
+                    ]
+                    self.assertEqual(highlighted, expected)
 
 
 if __name__ == "__main__":

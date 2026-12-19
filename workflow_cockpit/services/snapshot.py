@@ -126,4 +126,4 @@ class RunSnapshot:
 
     @property
     def abbreviated_run_id(self) -> str:
-        return self.run_id[:8] if self.run_id else ""
+        return self.run_id[-8:] if self.run_id else ""
