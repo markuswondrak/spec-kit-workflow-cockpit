@@ -80,6 +80,30 @@ class ShippedTemplateContrastTests(unittest.TestCase):
                     ACCENT_CONTRAST_MIN,
                 )
 
+    def test_text_and_status_contrast_on_accent_surfaces(self):
+        for template in self.templates:
+            for accent in ACCENT_TOKENS:
+                with self.subTest(template=template.name, token="paper", surface=accent):
+                    self.assertGreaterEqual(
+                        contrast(template.tokens["paper"], template.accent(accent)),
+                        TEXT_CONTRAST_MIN,
+                    )
+            for token in ("cold", *_STATUS_TOKENS):
+                with self.subTest(template=template.name, token=token, surface="selection"):
+                    self.assertGreaterEqual(
+                        contrast(template.tokens[token], template.accent("selection")),
+                        ACCENT_CONTRAST_MIN,
+                    )
+
+    def test_button_ink_contrast_on_status_backgrounds(self):
+        for template in self.templates:
+            for background in ("signal", "hold", "fault"):
+                with self.subTest(template=template.name, background=background):
+                    self.assertGreaterEqual(
+                        contrast(template.tokens["ink"], template.tokens[background]),
+                        TEXT_CONTRAST_MIN,
+                    )
+
     def test_status_accents_are_pairwise_distinguishable(self):
         for template in self.templates:
             for first, second in itertools.combinations(_STATUS_TOKENS, 2):
@@ -93,6 +117,7 @@ class ShippedTemplateContrastTests(unittest.TestCase):
         for template in self.templates:
             with self.subTest(template=template.name):
                 self.assertEqual(set(REQUIRED_TOKENS) - set(template.tokens), set())
+                self.assertEqual(set(ACCENT_TOKENS) - set(template.accents), set())
                 for accent in ACCENT_TOKENS:
                     self.assertTrue(template.accent(accent).startswith("#"))
 

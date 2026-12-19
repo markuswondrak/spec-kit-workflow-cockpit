@@ -64,6 +64,35 @@ class AppliedStyleTests(unittest.IsolatedAsyncioTestCase):
 
         await self._with_cockpit(resolved, check)
 
+    async def test_agy_integration_applies_tokens_and_renders_antigravity_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            specify = project / ".specify"
+            specify.mkdir()
+            (specify / "integration.json").write_text(
+                json.dumps({"default_integration": "agy"}), encoding="utf-8"
+            )
+            resolved = resolve_style(project)
+        self.assertEqual((resolved.name, resolved.source), ("agy", "integration"))
+        self.assertFalse(resolved.is_fallback)
+
+        def check(app):
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            self.assertFalse(field.has_class("fallback"))
+            rendered = str(field.render())
+            self.assertIn("STYLE", rendered)
+            self.assertIn("Antigravity", rendered)
+            self.assertNotIn("FALLBACK", rendered)
+            variables = app.get_css_variables()
+            for token, expected in resolved.template.all_token_values().items():
+                with self.subTest(token=token):
+                    self.assertEqual(variables[token], expected)
+                    self.assertEqual(getattr(palette, token), expected)
+            self.assertEqual(active_style().name, "agy")
+
+        await self._with_cockpit(resolved, check)
+
     async def test_resolved_name_is_visible(self):
         resolved = resolve_style(project_with_integration("claude"))
 
@@ -259,25 +288,11 @@ class CrossTemplateSurfaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_plain_text_identical_for_every_template(self):
         project = project_with_integration("opencode")
         baseline = await self._surface_text(resolve_style(project))
-        for name in ("agy", "opencode", "claude", "github-copilot"):
-            resolved = resolve_style(project, override=name)
+        for template in TemplateRepository.load().templates:
+            resolved = resolve_style(project, override=template.name)
             current = await self._surface_text(resolved)
-            with self.subTest(template=name):
+            with self.subTest(template=template.name):
                 self.assertEqual(current, baseline)
-
-    async def test_agy_integration_renders_antigravity_label(self):
-        resolved = resolve_style(project_with_integration("agy"))
-        self.assertEqual((resolved.name, resolved.source), ("agy", "integration"))
-        self.assertFalse(resolved.is_fallback)
-
-        app = StyleApp(resolved)
-        async with app.run_test(size=(120, 40)) as pilot:
-            app.push_screen(CockpitScreen(FakeSession(status="running")))
-            await pilot.pause()
-            field = app.screen.query_one("#style-field")
-            self.assertTrue(field.display)
-            self.assertIn("Antigravity", str(field.render()))
-            self.assertEqual(app.get_css_variables()["ink"], resolved.template.tokens["ink"])
 
 
 if __name__ == "__main__":  # pragma: no cover
