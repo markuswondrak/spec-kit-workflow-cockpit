@@ -59,13 +59,14 @@ class ShippedTemplateTests(unittest.TestCase):
         self.templates = self.repository.templates
 
     def test_all_shipped_templates_define_required_tokens(self):
-        self.assertGreaterEqual(len(self.templates), 4)
+        self.assertGreaterEqual(len(self.templates), 5)
         for template in self.templates:
             with self.subTest(template=template.name):
                 self.assertEqual(set(REQUIRED_TOKENS) - set(template.tokens), set())
 
     def test_expected_agent_templates_and_aliases_resolve(self):
         expected = {
+            "agy": ("agy", "antigravity", "google antigravity", "google-antigravity"),
             "opencode": ("opencode",),
             "github-copilot": ("github copilot", "copilot", "github-copilot"),
             "claude": ("claude", "claude code"),

@@ -49,7 +49,7 @@ class ShippedTemplateContrastTests(unittest.TestCase):
         cls.templates = TemplateRepository.load().templates
 
     def test_shipped_set_is_complete(self):
-        self.assertGreaterEqual(len(self.templates), 4)
+        self.assertGreaterEqual(len(self.templates), 5)
         self.assertIn("cockpit", {template.name for template in self.templates})
 
     def test_primary_and_secondary_text_contrast_on_every_surface(self):
