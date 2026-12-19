@@ -59,13 +59,14 @@ class ShippedTemplateTests(unittest.TestCase):
         self.templates = self.repository.templates
 
     def test_all_shipped_templates_define_required_tokens(self):
-        self.assertGreaterEqual(len(self.templates), 4)
+        self.assertGreaterEqual(len(self.templates), 5)
         for template in self.templates:
             with self.subTest(template=template.name):
                 self.assertEqual(set(REQUIRED_TOKENS) - set(template.tokens), set())
 
     def test_expected_agent_templates_and_aliases_resolve(self):
         expected = {
+            "agy": ("agy", "antigravity", "google antigravity", "google-antigravity"),
             "opencode": ("opencode",),
             "github-copilot": ("github copilot", "copilot", "github-copilot"),
             "claude": ("claude", "claude code"),
@@ -75,6 +76,7 @@ class ShippedTemplateTests(unittest.TestCase):
                 self.assertEqual(self.repository.resolve(canonical).name, canonical)
                 for alias in aliases:
                     self.assertEqual(self.repository.resolve(alias).name, canonical)
+        self.assertEqual(self.repository.resolve("agy").display_name(), "Antigravity")
         self.assertEqual(self.repository.resolve("cockpit").name, "cockpit")
 
     def test_neutral_template_matches_documented_baseline(self):
@@ -194,6 +196,31 @@ class ResolverTests(unittest.TestCase):
         self.assertIsInstance(resolved, ResolvedStyle)
         self.assertEqual((resolved.name, resolved.source), ("opencode", "integration"))
         self.assertFalse(resolved.is_fallback)
+
+    def test_agy_resolves_from_integration_bare_key_and_alias_override(self):
+        for payload in (
+            {"default_integration": "agy"},
+            {"integration": "agy"},
+            {"default_integration": "Google Antigravity"},
+        ):
+            with self.subTest(payload=payload):
+                (self.project / ".specify" / "integration.json").write_text(
+                    json.dumps(payload), encoding="utf-8"
+                )
+                resolved = resolve_style(self.project)
+                self.assertEqual(
+                    (resolved.name, resolved.display_name, resolved.source),
+                    ("agy", "Antigravity", "integration"),
+                )
+                self.assertFalse(resolved.is_fallback)
+
+        self._declare("claude")
+        override = resolve_style(self.project, override="google-antigravity")
+        self.assertEqual(
+            (override.name, override.display_name, override.source),
+            ("agy", "Antigravity", "override"),
+        )
+        self.assertFalse(override.is_fallback)
 
     def test_override_wins_over_integration(self):
         self._declare("claude")

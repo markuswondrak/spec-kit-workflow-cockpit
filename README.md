@@ -264,7 +264,7 @@ configuration file.
 | `--style NAME` | Override appearance; otherwise use the project's default integration, with neutral fallback. |
 | `EDITOR` | Optional external editor for Feature Files while paused at a gate. |
 
-Built-in styles are `cockpit`, `claude`, `github-copilot`, and `opencode`. Styles change colors,
+Built-in styles are `cockpit`, `agy`, `claude`, `github-copilot`, and `opencode`. Styles change colors,
 not the agent integration or workflow behavior. Project defaults come from
 `.specify/integration.json`; custom styling templates live in `.specify/cockpit/templates/`.
 Use the [neutral template](workflow_cockpit/styling/templates/cockpit.json) as a schema example.
