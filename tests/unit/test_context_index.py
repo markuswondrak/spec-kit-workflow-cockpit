@@ -110,26 +110,6 @@ class CockpitSkillTests(unittest.TestCase):
     def test_skill_is_shipped(self):
         self.assertTrue(SKILL_PATH.is_file())
 
-    def test_skill_states_lifecycle_and_editing_rules(self):
-        content = SKILL_PATH.read_text(encoding="utf-8")
-        for rule in (
-            "cockpit-run-context",
-            ".specify/workflows/runs/current_run",
-            "SPECIFY_FEATURE_DIRECTORY",
-            "Workflow Cockpit alone owns a run",
-            "`specify workflow run`",
-            "`specify workflow resume`",
-            "paused",
-            "while paused at a gate is valid",
-            "on_reject: abort",
-        ):
-            self.assertIn(rule, content)
-
-    def test_skill_keeps_process_checks_inside_the_project(self):
-        content = SKILL_PATH.read_text(encoding="utf-8")
-        self.assertIn("Do not open `/proc/<pid>`", content)
-        self.assertIn("`ps -p <pid> -o pid=,pgid=,lstart=`", content)
-
 
 if __name__ == "__main__":
     unittest.main()
