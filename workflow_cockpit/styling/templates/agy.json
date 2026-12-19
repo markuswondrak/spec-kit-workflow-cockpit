@@ -1,0 +1,22 @@
+{
+  "name": "agy",
+  "label": "Antigravity",
+  "aliases": ["agy", "antigravity", "google antigravity"],
+  "tokens": {
+    "ink": "#11121A",
+    "deck": "#181A27",
+    "raised": "#222538",
+    "rail": "#353A56",
+    "fog": "#A4ABC6",
+    "paper": "#EFF1FA",
+    "signal": "#72E3B8",
+    "hold": "#F2C96B",
+    "fault": "#F8848A",
+    "cold": "#8EA6FF"
+  },
+  "accents": {
+    "selection": "#262C4D",
+    "focus": "#303863",
+    "hover": "#2B3257"
+  }
+}

@@ -259,11 +259,25 @@ class CrossTemplateSurfaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_plain_text_identical_for_every_template(self):
         project = project_with_integration("opencode")
         baseline = await self._surface_text(resolve_style(project))
-        for name in ("opencode", "claude", "github-copilot"):
+        for name in ("agy", "opencode", "claude", "github-copilot"):
             resolved = resolve_style(project, override=name)
             current = await self._surface_text(resolved)
             with self.subTest(template=name):
                 self.assertEqual(current, baseline)
+
+    async def test_agy_integration_renders_antigravity_label(self):
+        resolved = resolve_style(project_with_integration("agy"))
+        self.assertEqual((resolved.name, resolved.source), ("agy", "integration"))
+        self.assertFalse(resolved.is_fallback)
+
+        app = StyleApp(resolved)
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.push_screen(CockpitScreen(FakeSession(status="running")))
+            await pilot.pause()
+            field = app.screen.query_one("#style-field")
+            self.assertTrue(field.display)
+            self.assertIn("Antigravity", str(field.render()))
+            self.assertEqual(app.get_css_variables()["ink"], resolved.template.tokens["ink"])
 
 
 if __name__ == "__main__":  # pragma: no cover
