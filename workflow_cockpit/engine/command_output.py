@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from .normalizer import OutputNormalizer, clean_output, has_visible_text
+from .normalizer import MAX_LINE_CHARS, OutputNormalizer, clean_output, has_visible_text
 
 STREAM_TAIL_LINES = 20
 MAX_JSON_REPLY_BYTES = 64 * 1024
@@ -23,8 +23,15 @@ class CommandOutputResult:
 
 
 class CommandOutput:
-    def __init__(self, history: OutputNormalizer, *, structured: bool) -> None:
+    def __init__(
+        self,
+        history: OutputNormalizer,
+        *,
+        structured: bool,
+        line_formatter: Callable[[str], str | None] | None = None,
+    ) -> None:
         self.history = history
+        self._line_formatter = line_formatter
         self._terminal = OutputNormalizer(max_lines=STREAM_TAIL_LINES)
         self._stdout = OutputNormalizer(max_lines=STREAM_TAIL_LINES) if structured else None
         self._tail: deque[str] = deque(maxlen=STREAM_TAIL_LINES)
@@ -38,7 +45,7 @@ class CommandOutput:
         return self._terminal.partial or (self._stdout.partial if self._stdout is not None else "")
 
     def terminal(self, data: bytes) -> None:
-        self._append(self._terminal.feed(data))
+        self._append(self._format_terminal_lines(self._terminal.feed(data)))
 
     def stdout(self, data: bytes) -> None:
         assert self._stdout is not None
@@ -46,6 +53,19 @@ class CommandOutput:
         if remaining > 0:
             self._json_reply.extend(data[:remaining])
         self._append(self._stdout.feed(data))
+
+    def _format_terminal_lines(self, lines: Sequence[str]) -> list[str]:
+        if not lines or self._line_formatter is None:
+            return list(lines)
+        formatted: list[str] = []
+        for line in lines:
+            result = self._line_formatter(line)
+            if result is None:
+                continue
+            formatted.append(
+                result[:MAX_LINE_CHARS] if len(result) > MAX_LINE_CHARS else result
+            )
+        return formatted
 
     def _append(self, lines: Sequence[str]) -> None:
         if not lines:
@@ -74,7 +94,7 @@ class CommandOutput:
         self._tail.append(line)
 
     def finish(self, *, stdout_complete: bool, failed: bool) -> CommandOutputResult:
-        self._append(self._terminal.finish())
+        self._append(self._format_terminal_lines(self._terminal.finish()))
         detail = ""
         if self._stdout is not None:
             self._append(self._stdout.finish())

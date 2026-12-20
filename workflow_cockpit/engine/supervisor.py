@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from .agy import configure_agy_env, format_agy_stream_line
 from .command_output import CommandOutput, CommandOutputResult
 from .normalizer import OutputNormalizer
 from .pty_session import DrainResult, PtySession, WriteOutcome
@@ -251,6 +252,7 @@ class EngineSupervisor:
         child_env = dict(os.environ if env is None else env)
         child_env["SPECIFY_INIT_DIR"] = str(self.project_root)
         child_env["SPECKIT_WORKFLOW_RUN_ID"] = run_id
+        child_env, stream_json_enabled = configure_agy_env(child_env, self.project_root)
         try:
             proc = self._spawner(
                 list(argv),
@@ -284,7 +286,11 @@ class EngineSupervisor:
         self._stdin_policy = policy
         if self._started_at is None:
             self._started_at = self._clock()
-        self._output = CommandOutput(self.normalizer, structured=structured)
+        self._output = CommandOutput(
+            self.normalizer,
+            structured=structured,
+            line_formatter=format_agy_stream_line if stream_json_enabled else None,
+        )
         self._pty = PtySession(master_fd, self._output.terminal, stdout=proc.stdout, on_stdout=self._output.stdout)
         self._pty.start()
         threading.Thread(target=self._reap, name="cockpit-reap", daemon=True).start()

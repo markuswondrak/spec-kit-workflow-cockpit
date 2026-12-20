@@ -267,6 +267,8 @@ configuration file.
 | `--check` | Print preflight results and exit without opening the UI. |
 | `--style NAME` | Override appearance; otherwise use the project's default integration, with neutral fallback. |
 | `EDITOR` | Optional external editor for Feature Files while paused at a gate. |
+| `SPECKIT_AGY_ALLOW_ALL_TOOLS` | For `agy` projects, Cockpit sets `=1` on spawned `specify` runs so headless steps do not stall on tool prompts. Set `=0` (or set `SPECKIT_INTEGRATION_AGY_ALLOW_ALL_TOOLS=0`) to opt out. |
+| `SPECKIT_INTEGRATION_AGY_EXTRA_ARGS` | For `agy` projects, Cockpit appends `--output-format stream-json` for live Engine Output while preserving existing flags. Supply your own `--output-format` (for example `text` or `json`) to override it; Cockpit only formats output as `stream-json` when that format is active. |
 
 Built-in styles are `cockpit`, `agy`, `claude`, `github-copilot`, and `opencode`. Styles change colors,
 not the agent integration or workflow behavior. Project defaults come from
@@ -287,6 +289,15 @@ conventions.
 Cockpit owns one engine process group, not a fleet of agents or multiple concurrent runs. It is
 not a sandbox: workflow steps and agents operate with the permissions of the environment in which
 you launch them. Review your workflow and agent configuration before starting.
+
+When `.specify/integration.json` selects `agy`, Cockpit sets `SPECKIT_AGY_ALLOW_ALL_TOOLS=1` on
+spawned `specify` runs because upstream `specify` disables headless tool auto-approval by default
+and Cockpit runs workflow steps without an interactive tool-permission prompt. This bypasses
+upstream's default-safe confirmation for tool calls during those runs. To opt out, export
+`SPECKIT_AGY_ALLOW_ALL_TOOLS=0` or `SPECKIT_INTEGRATION_AGY_ALLOW_ALL_TOOLS=0` before launching
+Cockpit. Cockpit also appends `--output-format stream-json` to `SPECKIT_INTEGRATION_AGY_EXTRA_ARGS`
+(preserving existing flags unless you already specify `--output-format` or shell quoting cannot be
+parsed) and formats the NDJSON stream into bounded live lines in Engine Output.
 
 Catchable `SIGINT`, `SIGHUP`, and `SIGTERM` delivered to the Cockpit process trigger a bounded
 best-effort abort and cleanup of its recorded engine process group without a confirmation prompt.
