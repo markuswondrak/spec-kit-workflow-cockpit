@@ -40,6 +40,7 @@ specs/
 # switching integration, e.g. .claude/commands/, .github/prompts/, .gemini/commands/.
 .pi/prompts/
 .opencode/commands/
+.agents/skills/speckit-*/
 .github/skills/speckit-*/
 .github/agents/speckit.*.agent.md
 .github/prompts/speckit.*.prompt.md
