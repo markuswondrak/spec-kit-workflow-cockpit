@@ -30,6 +30,9 @@ instead of working around it.
   never relies on packages from the `specify` installation.
 - **Engine boundary is opaque.** The transport (PTY or pipe) and the decision strategy (structured
   resume or PTY write) stay internal. The presentation sees only `CockpitSession`.
+- **Dependencies point inward.** Core modules (`engine/`, `services/`, `session/`) define small
+  seams and never import or branch on a UI, frontend, theme, or agent integration; adapters plug in
+  at composition time.
 - **Supported platforms.** Linux, macOS, and WSL. Native Windows is unsupported.
 
 ## Organizational constraints

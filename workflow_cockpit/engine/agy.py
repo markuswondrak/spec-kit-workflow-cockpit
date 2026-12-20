@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ..styling.integration import read_default_integration
 from .normalizer import MAX_LINE_CHARS, clean_output
+from .spawn import SpawnProfile
 
 AGY_INTEGRATION = "agy"
 ALLOW_ALL_TOOLS_VAR = "SPECKIT_AGY_ALLOW_ALL_TOOLS"
@@ -59,18 +59,14 @@ _RESULT_EVENTS = frozenset(
 _HINT_KEYS = ("path", "file_path", "file", "command", "cmd", "query", "pattern", "url", "name")
 
 
-def configure_agy_env(
-    env: Mapping[str, str], project_root: Path
-) -> tuple[dict[str, str], bool]:
-    """Return ``(child_env, stream_json_enabled)`` with ``agy`` defaults applied.
+def prepare_agy_spawn(env: Mapping[str, str], project_root: Path) -> SpawnProfile:
+    """Return a ``SpawnProfile`` with ``agy`` headless defaults applied.
 
-    Only mutates the returned copy when ``.specify/integration.json`` declares
-    ``agy``. Existing user overrides are preserved untouched.
+    Existing user overrides are preserved untouched. Only enables the NDJSON
+    line formatter when ``stream-json`` is active.
     """
+    del project_root
     child_env = dict(env)
-    descriptor = read_default_integration(Path(project_root) / ".specify")
-    if not descriptor.value or descriptor.value.strip().lower() != AGY_INTEGRATION:
-        return child_env, False
 
     if (
         ALLOW_ALL_TOOLS_VAR not in child_env
@@ -82,7 +78,7 @@ def configure_agy_env(
     try:
         tokens = shlex.split(raw_extra)
     except ValueError:
-        return child_env, False
+        return SpawnProfile(env=child_env)
 
     has_output_format, format_value = _extract_output_format(tokens)
     if has_output_format:
@@ -90,7 +86,10 @@ def configure_agy_env(
             format_value is not None
             and format_value.strip().lower() == STREAM_JSON_FORMAT
         )
-        return child_env, stream_json_enabled
+        return SpawnProfile(
+            env=child_env,
+            line_formatter=format_agy_stream_line if stream_json_enabled else None,
+        )
 
     if "--" in tokens:
         sep = tokens.index("--")
@@ -98,7 +97,7 @@ def configure_agy_env(
     else:
         updated = [*tokens, "--output-format", STREAM_JSON_FORMAT]
     child_env[EXTRA_ARGS_VAR] = shlex.join(updated)
-    return child_env, True
+    return SpawnProfile(env=child_env, line_formatter=format_agy_stream_line)
 
 
 def _extract_output_format(tokens: list[str]) -> tuple[bool, str | None]:

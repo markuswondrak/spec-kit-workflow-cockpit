@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .normalizer import MAX_LINE_CHARS, OutputNormalizer, clean_output, has_visible_text
+from .spawn import LineFormatter
 
 STREAM_TAIL_LINES = 20
 MAX_JSON_REPLY_BYTES = 64 * 1024
@@ -28,7 +29,7 @@ class CommandOutput:
         history: OutputNormalizer,
         *,
         structured: bool,
-        line_formatter: Callable[[str], str | None] | None = None,
+        line_formatter: LineFormatter | None = None,
     ) -> None:
         self.history = history
         self._line_formatter = line_formatter

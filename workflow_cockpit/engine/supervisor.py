@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from .agy import configure_agy_env, format_agy_stream_line
 from .command_output import CommandOutput, CommandOutputResult
 from .normalizer import OutputNormalizer
 from .pty_session import DrainResult, PtySession, WriteOutcome
+from .spawn import SpawnPreparer, SpawnProfile
 
 
 class SupervisorError(Exception):
@@ -110,6 +110,7 @@ class EngineSupervisor:
         sleeper: Callable[[float], None] = time.sleep,
         spawner: Callable[..., subprocess.Popen] | None = None,
         stdin: StdinPolicy = StdinPolicy.DEVNULL,
+        prepare_spawn: SpawnPreparer | None = None,
     ) -> None:
         self.executable = Path(executable)
         self.project_root = Path(project_root)
@@ -119,6 +120,7 @@ class EngineSupervisor:
         self._clock = clock
         self._sleep = sleeper
         self._spawner = spawner or subprocess.Popen
+        self._prepare_spawn = prepare_spawn
         #: Default stdin policy for spawns that do not override it. The active
         #: policy is also recorded on each spawn and surfaced in the condition.
         self._default_stdin = StdinPolicy(stdin)
@@ -252,7 +254,12 @@ class EngineSupervisor:
         child_env = dict(os.environ if env is None else env)
         child_env["SPECIFY_INIT_DIR"] = str(self.project_root)
         child_env["SPECKIT_WORKFLOW_RUN_ID"] = run_id
-        child_env, stream_json_enabled = configure_agy_env(child_env, self.project_root)
+        profile = (
+            self._prepare_spawn(child_env, self.project_root)
+            if self._prepare_spawn is not None
+            else SpawnProfile(env=child_env)
+        )
+        child_env = dict(profile.env)
         try:
             proc = self._spawner(
                 list(argv),
@@ -289,7 +296,7 @@ class EngineSupervisor:
         self._output = CommandOutput(
             self.normalizer,
             structured=structured,
-            line_formatter=format_agy_stream_line if stream_json_enabled else None,
+            line_formatter=profile.line_formatter,
         )
         self._pty = PtySession(master_fd, self._output.terminal, stdout=proc.stdout, on_stdout=self._output.stdout)
         self._pty.start()

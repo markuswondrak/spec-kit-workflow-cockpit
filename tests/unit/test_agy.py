@@ -7,13 +7,14 @@ from workflow_cockpit.engine.agy import (
     ALLOW_ALL_TOOLS_VAR,
     EXTRA_ARGS_VAR,
     INTEGRATION_ALLOW_ALL_TOOLS_VAR,
-    configure_agy_env,
     format_agy_stream_line,
+    prepare_agy_spawn,
 )
+from workflow_cockpit.engine.integrations import prepare_integration_spawn
 from workflow_cockpit.engine.normalizer import MAX_LINE_CHARS
 
 
-class ConfigureAgyEnvTests(unittest.TestCase):
+class PrepareAgySpawnTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -33,29 +34,29 @@ class ConfigureAgyEnvTests(unittest.TestCase):
     def test_enables_allow_all_and_stream_json_for_agy(self):
         self._write_integration({"default_integration": "agy"})
         original = {"PATH": "/usr/bin"}
-        child_env, stream_json = configure_agy_env(original, self.root)
+        profile = prepare_integration_spawn(original, self.root)
 
-        self.assertTrue(stream_json)
-        self.assertEqual(child_env[ALLOW_ALL_TOOLS_VAR], "1")
-        self.assertEqual(child_env[EXTRA_ARGS_VAR], "--output-format stream-json")
+        self.assertIs(profile.line_formatter, format_agy_stream_line)
+        self.assertEqual(profile.env[ALLOW_ALL_TOOLS_VAR], "1")
+        self.assertEqual(profile.env[EXTRA_ARGS_VAR], "--output-format stream-json")
         self.assertNotIn(ALLOW_ALL_TOOLS_VAR, original)
         self.assertNotIn(EXTRA_ARGS_VAR, original)
 
     def test_matches_bare_integration_key_case_insensitively(self):
         self._write_integration({"integration": "  AGY  "})
-        child_env, stream_json = configure_agy_env({}, self.root)
+        profile = prepare_integration_spawn({}, self.root)
 
-        self.assertTrue(stream_json)
-        self.assertEqual(child_env[ALLOW_ALL_TOOLS_VAR], "1")
-        self.assertEqual(child_env[EXTRA_ARGS_VAR], "--output-format stream-json")
+        self.assertIs(profile.line_formatter, format_agy_stream_line)
+        self.assertEqual(profile.env[ALLOW_ALL_TOOLS_VAR], "1")
+        self.assertEqual(profile.env[EXTRA_ARGS_VAR], "--output-format stream-json")
 
     def test_leaves_non_agy_integrations_untouched(self):
         self._write_integration({"default_integration": "claude"})
         original = {"PATH": "/usr/bin"}
-        child_env, stream_json = configure_agy_env(original, self.root)
+        profile = prepare_integration_spawn(original, self.root)
 
-        self.assertFalse(stream_json)
-        self.assertEqual(child_env, original)
+        self.assertIsNone(profile.line_formatter)
+        self.assertEqual(profile.env, original)
 
     def test_missing_or_invalid_descriptor_is_neutral(self):
         for content in (None, "{bad json", "[]", "{}"):
@@ -64,54 +65,47 @@ class ConfigureAgyEnvTests(unittest.TestCase):
                     (self.specify_dir / "integration.json").unlink(missing_ok=True)
                 else:
                     self._write_integration(content)
-                child_env, stream_json = configure_agy_env({"PATH": "/bin"}, self.root)
-                self.assertFalse(stream_json)
-                self.assertEqual(child_env, {"PATH": "/bin"})
+                profile = prepare_integration_spawn({"PATH": "/bin"}, self.root)
+                self.assertIsNone(profile.line_formatter)
+                self.assertEqual(profile.env, {"PATH": "/bin"})
 
     def test_respects_explicit_allow_all_opt_outs(self):
-        self._write_integration({"default_integration": "agy"})
+        profile_a = prepare_agy_spawn({ALLOW_ALL_TOOLS_VAR: "0"}, self.root)
+        self.assertIs(profile_a.line_formatter, format_agy_stream_line)
+        self.assertEqual(profile_a.env[ALLOW_ALL_TOOLS_VAR], "0")
 
-        env_a, stream_a = configure_agy_env({ALLOW_ALL_TOOLS_VAR: "0"}, self.root)
-        self.assertTrue(stream_a)
-        self.assertEqual(env_a[ALLOW_ALL_TOOLS_VAR], "0")
-
-        env_b, stream_b = configure_agy_env({INTEGRATION_ALLOW_ALL_TOOLS_VAR: "0"}, self.root)
-        self.assertTrue(stream_b)
-        self.assertNotIn(ALLOW_ALL_TOOLS_VAR, env_b)
-        self.assertEqual(env_b[INTEGRATION_ALLOW_ALL_TOOLS_VAR], "0")
+        profile_b = prepare_agy_spawn({INTEGRATION_ALLOW_ALL_TOOLS_VAR: "0"}, self.root)
+        self.assertIs(profile_b.line_formatter, format_agy_stream_line)
+        self.assertNotIn(ALLOW_ALL_TOOLS_VAR, profile_b.env)
+        self.assertEqual(profile_b.env[INTEGRATION_ALLOW_ALL_TOOLS_VAR], "0")
 
     def test_preserves_empty_string_override(self):
-        self._write_integration({"default_integration": "agy"})
-        child_env, _ = configure_agy_env({ALLOW_ALL_TOOLS_VAR: ""}, self.root)
-        self.assertEqual(child_env[ALLOW_ALL_TOOLS_VAR], "")
+        profile = prepare_agy_spawn({ALLOW_ALL_TOOLS_VAR: ""}, self.root)
+        self.assertEqual(profile.env[ALLOW_ALL_TOOLS_VAR], "")
 
     def test_appends_stream_json_preserving_existing_extra_args(self):
-        self._write_integration({"default_integration": "agy"})
-        child_env, stream_json = configure_agy_env(
+        profile = prepare_agy_spawn(
             {EXTRA_ARGS_VAR: "--model gemini-4-neon-high --label 'two words'"},
             self.root,
         )
-        self.assertTrue(stream_json)
+        self.assertIs(profile.line_formatter, format_agy_stream_line)
         self.assertEqual(
-            child_env[EXTRA_ARGS_VAR],
+            profile.env[EXTRA_ARGS_VAR],
             "--model gemini-4-neon-high --label 'two words' --output-format stream-json",
         )
 
     def test_inserts_stream_json_before_double_dash_separator(self):
-        self._write_integration({"default_integration": "agy"})
-        child_env, stream_json = configure_agy_env(
+        profile = prepare_agy_spawn(
             {EXTRA_ARGS_VAR: "--flag -- --output-format text"},
             self.root,
         )
-        self.assertTrue(stream_json)
+        self.assertIs(profile.line_formatter, format_agy_stream_line)
         self.assertEqual(
-            child_env[EXTRA_ARGS_VAR],
+            profile.env[EXTRA_ARGS_VAR],
             "--flag --output-format stream-json -- --output-format text",
         )
 
     def test_respects_explicit_output_format_space_and_equals(self):
-        self._write_integration({"default_integration": "agy"})
-
         for raw, expected_stream in (
             ("--output-format text", False),
             ("--output-format=json", False),
@@ -121,18 +115,20 @@ class ConfigureAgyEnvTests(unittest.TestCase):
             ("--output-format", False),
         ):
             with self.subTest(raw=raw):
-                child_env, stream_json = configure_agy_env({EXTRA_ARGS_VAR: raw}, self.root)
-                self.assertEqual(child_env[EXTRA_ARGS_VAR], raw)
-                self.assertIs(stream_json, expected_stream)
+                profile = prepare_agy_spawn({EXTRA_ARGS_VAR: raw}, self.root)
+                self.assertEqual(profile.env[EXTRA_ARGS_VAR], raw)
+                if expected_stream:
+                    self.assertIs(profile.line_formatter, format_agy_stream_line)
+                else:
+                    self.assertIsNone(profile.line_formatter)
 
     def test_leaves_unparseable_extra_args_untouched(self):
-        self._write_integration({"default_integration": "agy"})
         raw = "--model 'unterminated"
-        child_env, stream_json = configure_agy_env({EXTRA_ARGS_VAR: raw}, self.root)
+        profile = prepare_agy_spawn({EXTRA_ARGS_VAR: raw}, self.root)
 
-        self.assertFalse(stream_json)
-        self.assertEqual(child_env[EXTRA_ARGS_VAR], raw)
-        self.assertEqual(child_env[ALLOW_ALL_TOOLS_VAR], "1")
+        self.assertIsNone(profile.line_formatter)
+        self.assertEqual(profile.env[EXTRA_ARGS_VAR], raw)
+        self.assertEqual(profile.env[ALLOW_ALL_TOOLS_VAR], "1")
 
 
 class FormatAgyStreamLineTests(unittest.TestCase):

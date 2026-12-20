@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..bootstrap.compatibility import CompatibilityResult
+from ..engine.integrations import prepare_integration_spawn
 from ..engine.supervisor import EngineSupervisor
 from ..services.context_index import ContextIndexWriter
 from ..services.definition import WorkflowDefinitionResolver
@@ -70,6 +71,10 @@ class EngineRuntime:
         clock: Callable[[], float] | None = None,
     ) -> EngineRuntime:
         return cls(
-            supervisor=EngineSupervisor(environment.executable, environment.project_root),
+            supervisor=EngineSupervisor(
+                environment.executable,
+                environment.project_root,
+                prepare_spawn=prepare_integration_spawn,
+            ),
             clock=clock or time.monotonic,
         )
