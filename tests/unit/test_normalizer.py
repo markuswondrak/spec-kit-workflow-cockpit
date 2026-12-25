@@ -127,6 +127,28 @@ class CommandOutputTests(unittest.TestCase):
         self.assertFalse(result.truncated)
         self.assertEqual(result.stream_tail, tuple(f"error {index}" for index in range(5)))
 
+    def test_line_formatter_formats_terminal_and_preserves_structured_stdout(self):
+        def fmt(line: str) -> str | None:
+            if line == "drop":
+                return None
+            if line.startswith("ev:"):
+                return f"EVENT {line[3:]}"
+            return line
+
+        history = OutputNormalizer()
+        output = CommandOutput(history, structured=True, line_formatter=fmt)
+        output.terminal(b"ev:first\ndrop\nbad json")
+        output.terminal(b" tail\n")
+        output.stdout(b'{"error": "structured failure"}\n')
+        result = output.finish(stdout_complete=True, failed=True)
+
+        self.assertEqual(history.lines, ["EVENT first", "bad json tail", '{"error": "structured failure"}'])
+        self.assertEqual(
+            result.stream_tail,
+            ("EVENT first", "bad json tail", '{"error": "structured failure"}'),
+        )
+        self.assertEqual(result.failure_detail, "structured failure")
+
 
 if __name__ == "__main__":
     unittest.main()

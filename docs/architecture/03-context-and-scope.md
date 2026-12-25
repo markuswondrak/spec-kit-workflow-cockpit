@@ -99,6 +99,13 @@ workflow capability probe; every row is covered by a Cockpit test or a code refe
 - **Launch.** `specify workflow run <workflow_id> -i <name>=<value> ...` with **no shell**. `-i`
   values are strings the engine coerces. cwd is the selected canonical project root and
   `SPECIFY_INIT_DIR` is set to it on every child. `SPECKIT_WORKFLOW_RUN_ID` is used verbatim.
+- **`agy` integration defaults.** When `.specify/integration.json` declares `agy`, both `start`
+  and `resume` set `SPECKIT_AGY_ALLOW_ALL_TOOLS=1` in `child_env` (unless either
+  `SPECKIT_AGY_ALLOW_ALL_TOOLS` or `SPECKIT_INTEGRATION_AGY_ALLOW_ALL_TOOLS` is already present)
+  and append `--output-format stream-json` to `SPECKIT_INTEGRATION_AGY_EXTRA_ARGS` (preserving
+  existing flags; skipped if `--output-format` is already supplied or quoting cannot be parsed).
+  When `stream-json` is active, Cockpit formats terminal NDJSON events into bounded readable lines
+  without altering structured `resume --json` stdout parsing. Other integrations are unchanged.
 - **Run files.** `runs/<run_id>/` contains `workflow.yml` (written first), then atomic
   `state.json`/`inputs.json` (temp file + `os.replace`) and append-only `log.jsonl`. Cockpit
   refuses to spawn when the run directory already exists. Since `specify 1.4.3`, startup

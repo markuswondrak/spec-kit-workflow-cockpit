@@ -35,6 +35,9 @@ code to match docs.
   reaped PGID can be reused, so a late signal can hit an unrelated process.
 - **Keep Textual imports out of core services.** Rationale: services must be testable without a
   running app; put Textual in `workflow_cockpit/ui/`.
+- **Point dependencies inward: specific modules depend on core contracts, never the reverse.**
+  Rationale: `engine/`, `services/`, and `session/` define small seams and never import or branch on
+  a UI, frontend, theme, or agent integration (`agy`, `claude`, …); adapters plug in at composition.
 - **Keep blocking work off the render path.** Rationale: Git, file reads, and process I/O would
   freeze the UI.
 - **Bound every read.** Rationale: `log.jsonl` and feature files can grow without limit.

@@ -8,8 +8,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from packaging.version import Version
+
 from tests.support import requires_posix, requires_pty
+from workflow_cockpit.bootstrap.compatibility import SUPPORTED_RANGE, CompatibilityResult
+from workflow_cockpit.engine.integrations import prepare_integration_spawn
 from workflow_cockpit.engine.pty_session import PtySession, WriteOutcome
+from workflow_cockpit.engine.spawn import SpawnProfile
 from workflow_cockpit.engine.supervisor import (
     EngineSupervisor,
     StdinPolicy,
@@ -17,6 +22,7 @@ from workflow_cockpit.engine.supervisor import (
     build_interactive_resume_argv,
     build_resume_argv,
 )
+from workflow_cockpit.session.dependencies import CockpitEnvironment, EngineRuntime
 
 
 def wait_for(predicate, timeout=5.0):
@@ -335,6 +341,154 @@ class BindExistingTests(unittest.TestCase):
     def test_interactive_resume_argv(self):
         argv = build_interactive_resume_argv(Path("/usr/bin/specify"), "run-1")
         self.assertEqual(argv, ["/usr/bin/specify", "workflow", "resume", "run-1"])
+
+
+@requires_posix
+class AgySupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".specify" / "workflows" / "runs").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _write_integration(self, name: str) -> None:
+        (self.root / ".specify" / "integration.json").write_text(
+            f'{{"default_integration": "{name}"}}',
+            encoding="utf-8",
+        )
+
+    def test_injected_spawn_preparer_applies_env_and_terminal_formatter(self):
+        seen_envs: list[dict[str, str]] = []
+
+        def recording_spawner(argv, **kwargs):
+            seen_envs.append(dict(kwargs["env"]))
+            return subprocess.Popen(argv, **kwargs)
+
+        def custom_preparer(env, project_root):
+            updated = dict(env)
+            updated["CUSTOM_ADAPTER"] = project_root.name
+            return SpawnProfile(
+                env=updated,
+                line_formatter=lambda line: None if line == "drop" else f"[custom] {line}",
+            )
+
+        supervisor = EngineSupervisor(
+            Path(sys.executable),
+            self.root,
+            spawner=recording_spawner,
+            prepare_spawn=custom_preparer,
+        )
+        supervisor.start(
+            "run-custom",
+            [sys.executable, "-c", "print('drop'); print('hello')"],
+            env={"PATH": os.environ["PATH"]},
+        )
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+
+        self.assertEqual(seen_envs[0]["CUSTOM_ADAPTER"], self.root.name)
+        self.assertEqual(supervisor.output_lines, ["[custom] hello"])
+
+    def test_engine_runtime_wires_integration_spawn_preparer(self):
+        env = CockpitEnvironment(
+            project_root=self.root,
+            compatibility=CompatibilityResult(
+                executable=Path(sys.executable),
+                version=Version("1.4.3"),
+                raw="1.4.3",
+                prerelease=False,
+                tested_range=SUPPORTED_RANGE,
+            ),
+        )
+        runtime = EngineRuntime.for_environment(env)
+        self.assertIs(runtime.supervisor._prepare_spawn, prepare_integration_spawn)
+
+    def test_start_and_resume_set_agy_env_defaults_and_format_stream_json(self):
+        self._write_integration("agy")
+        seen_envs: list[dict[str, str]] = []
+
+        def recording_spawner(argv, **kwargs):
+            seen_envs.append(dict(kwargs["env"]))
+            return subprocess.Popen(argv, **kwargs)
+
+        supervisor = EngineSupervisor(
+            Path(sys.executable),
+            self.root,
+            spawner=recording_spawner,
+            prepare_spawn=prepare_integration_spawn,
+        )
+        start_script = (
+            "import json, sys; "
+            "print(json.dumps({'type': 'init', 'model': 'gemini-test'})); "
+            "print(json.dumps({'type': 'tool_use', 'name': 'read_file', 'input': {'path': 'a.py'}})); "
+            "print('raw line')"
+        )
+        supervisor.start("run-agy", [sys.executable, "-c", start_script], env={"PATH": os.environ["PATH"]})
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+
+        resume_script = (
+            "import json, sys; "
+            "sys.stderr.write(json.dumps({'type': 'status', 'message': 'resuming'}) + '\\n'); "
+            "sys.stdout.write(json.dumps({'error': 'resume boom'}) + '\\n'); "
+            "raise SystemExit(1)"
+        )
+        supervisor.resume(
+            "run-agy",
+            [sys.executable, "-c", resume_script, "--json"],
+            env={"PATH": os.environ["PATH"]},
+        )
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+
+        self.assertEqual(len(seen_envs), 2)
+        for child_env in seen_envs:
+            self.assertEqual(child_env["SPECKIT_AGY_ALLOW_ALL_TOOLS"], "1")
+            self.assertEqual(child_env["SPECKIT_INTEGRATION_AGY_EXTRA_ARGS"], "--output-format stream-json")
+
+        self.assertIn("[agy] init (model: gemini-test)", supervisor.output_lines)
+        self.assertIn("[tool] read_file: a.py", supervisor.output_lines)
+        self.assertIn("raw line", supervisor.output_lines)
+        self.assertIn("[agy] resuming", supervisor.output_lines)
+        self.assertEqual(supervisor.condition().failure_detail, "resume boom")
+
+    def test_respects_agy_opt_out_and_leaves_non_agy_untouched(self):
+        self._write_integration("agy")
+        seen_envs: list[dict[str, str]] = []
+
+        def recording_spawner(argv, **kwargs):
+            seen_envs.append(dict(kwargs["env"]))
+            return subprocess.Popen(argv, **kwargs)
+
+        supervisor = EngineSupervisor(
+            Path(sys.executable),
+            self.root,
+            spawner=recording_spawner,
+            prepare_spawn=prepare_integration_spawn,
+        )
+        supervisor.start(
+            "run-opt-out",
+            [sys.executable, "-c", "print('ok')"],
+            env={
+                "PATH": os.environ["PATH"],
+                "SPECKIT_AGY_ALLOW_ALL_TOOLS": "0",
+                "SPECKIT_INTEGRATION_AGY_EXTRA_ARGS": "--output-format text",
+            },
+        )
+        self.assertTrue(wait_for(lambda: supervisor.condition().reaped))
+        self.assertEqual(seen_envs[0]["SPECKIT_AGY_ALLOW_ALL_TOOLS"], "0")
+        self.assertEqual(seen_envs[0]["SPECKIT_INTEGRATION_AGY_EXTRA_ARGS"], "--output-format text")
+
+        self._write_integration("claude")
+        other = EngineSupervisor(
+            Path(sys.executable),
+            self.root,
+            spawner=recording_spawner,
+            prepare_spawn=prepare_integration_spawn,
+        )
+        other.start("run-claude", [sys.executable, "-c", "print('ok')"], env={"PATH": os.environ["PATH"]})
+        self.assertTrue(wait_for(lambda: other.condition().reaped))
+        self.assertNotIn("SPECKIT_AGY_ALLOW_ALL_TOOLS", seen_envs[1])
+        self.assertNotIn("SPECKIT_INTEGRATION_AGY_EXTRA_ARGS", seen_envs[1])
 
 
 if __name__ == "__main__":

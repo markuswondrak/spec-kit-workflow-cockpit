@@ -58,10 +58,11 @@ flowchart TB
 
 | Component | Responsibility |
 |---|---|
-| `EngineSupervisor` | Validate the session's preallocated run ID; start or resume with the pinned executable; own/reap one process group; signal only a verified live group. |
+| `EngineSupervisor` | Validate the session's preallocated run ID; start or resume with the pinned executable; own/reap one process group; signal only a verified live group; accepts an optional `SpawnPreparer` seam (`engine/spawn.py`) without importing any integration. |
 | `PtySession` | Own the internal output PTY per output-producing command; non-blocking reads and complete-or-classified writes. |
 | `OutputNormalizer` | Decode with replacement, normalize carriage returns, strip ANSI/control sequences across chunk boundaries, retain complete lines plus the partial line. |
-| `CommandOutput` | Retain bounded per-attempt stream evidence (`stream_tail`, truncation flag, and structured `--json` failure detail) alongside the session's output history. |
+| `integrations` (`engine/integrations.py`, `engine/agy.py`) | Integration-specific `SpawnPreparer` adapters wired from `session/dependencies.py`; dispatches by `.specify/integration.json` (currently `agy`: `SPECKIT_AGY_ALLOW_ALL_TOOLS`, `SPECKIT_INTEGRATION_AGY_EXTRA_ARGS`, and bounded `stream-json` NDJSON formatting). |
+| `CommandOutput` | Retain bounded per-attempt stream evidence (`stream_tail`, truncation flag, and structured `--json` failure detail) alongside the session's output history; supports optional terminal-only line formatting that leaves structured `stdout` untouched. |
 | `VerdictInputDecider` | Structured gate decisions via `resume -i <name>=<choice> --json`. |
 | `InternalPtyDecider` | Fallback gate decisions written once to the managed PTY. |
 
