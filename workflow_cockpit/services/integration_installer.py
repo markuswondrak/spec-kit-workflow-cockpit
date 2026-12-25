@@ -12,10 +12,11 @@ project's Spec Kit integration. Each artifact declares a policy:
     reader ever observes a partially written artifact.
 
 Targets are pluggable: a caller may pass its own mapping of integration key to
-artifacts. The shipped target is the run-context skill (ADR-0008), which keeps its
-per-integration directory table and its neutral open-standard fallback, so its
-behavior is unchanged. The installer is never fatal: a per-artifact failure is
-reported and the remaining artifacts still run.
+artifacts. The shipped targets install the run-context skill (ADR-0008), keeping
+its per-integration directory table and its neutral open-standard fallback, plus
+the managed Pi extension modules for Spec Kit's ``pi`` integration. The
+installer is never fatal: a per-artifact failure is reported and the remaining
+artifacts still run.
 """
 
 from __future__ import annotations
@@ -28,7 +29,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
+
+import workflow_cockpit
 
 from ..styling.integration import read_default_integration
 
@@ -71,6 +74,18 @@ _INTEGRATION_SKILL_DIRS = {
     "opencode": Path(".opencode") / "skills",
 }
 _FALLBACK_SKILL_DIR = Path(".agents") / "skills"
+
+#: Spec Kit integration key for Pi (from ``.specify/integration.json``).
+PI_INTEGRATION = "pi"
+
+#: Package and subdirectory holding shipped Pi extension TypeScript modules.
+PI_EXTENSION_PACKAGE = "workflow_cockpit.integrations"
+PI_EXTENSION_SUBDIR = "pi"
+
+#: Project-relative destination directory for managed Pi extension modules.
+PI_EXTENSION_TARGET_DIR = Path(".pi") / "extensions" / "workflow-cockpit"
+
+_PI_IGNORED_SUFFIXES = (".test.ts", ".spec.ts", ".d.ts")
 
 _MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
 
@@ -184,9 +199,76 @@ def _skill_artifacts(base: Path) -> tuple[Artifact, ...]:
     )
 
 
+def _is_pi_extension_module(filename: str) -> bool:
+    """Return whether ``filename`` is a runtime Pi ``*.ts`` module to install."""
+    lower = filename.lower()
+    if filename.startswith(".") or any(ch.isspace() for ch in filename):
+        return False
+    if not lower.endswith(".ts"):
+        return False
+    return not lower.endswith(_PI_IGNORED_SUFFIXES)
+
+
+def _discover_pi_filenames(directory: Any) -> tuple[str, ...]:
+    if not directory.is_dir():
+        return ()
+    return tuple(
+        sorted(
+            entry.name
+            for entry in directory.iterdir()
+            if entry.is_file() and _is_pi_extension_module(entry.name)
+        )
+    )
+
+
+def pi_extension_artifacts(
+    *,
+    package: str = PI_EXTENSION_PACKAGE,
+    subdir: str = PI_EXTENSION_SUBDIR,
+    source_dir: Path | str | None = None,
+    version: str | None = None,
+) -> tuple[Artifact, ...]:
+    """Discover packaged Pi ``*.ts`` modules as managed artifacts.
+
+    Modules are sorted by filename, ignoring tests (``*.test.ts``,
+    ``*.spec.ts``), declaration files (``*.d.ts``), dotfiles, and non-``.ts``
+    entries. Each module targets ``.pi/extensions/workflow-cockpit/<filename>``
+    versioned with ``workflow_cockpit.__version__`` unless overridden.
+    """
+    resolved_version = workflow_cockpit.__version__ if version is None else version
+    if source_dir is not None:
+        base = Path(source_dir)
+        return tuple(
+            Artifact(
+                name=f"pi/{filename}",
+                policy=MANAGED,
+                source=FileSource(base / filename),
+                relative_path=(PI_EXTENSION_TARGET_DIR / filename).as_posix(),
+                version=resolved_version,
+            )
+            for filename in _discover_pi_filenames(base)
+        )
+    try:
+        packaged = resources.files(package).joinpath(subdir)
+    except (ModuleNotFoundError, FileNotFoundError, TypeError):
+        return ()
+    return tuple(
+        Artifact(
+            name=f"pi/{filename}",
+            policy=MANAGED,
+            source=PackageSource(package, f"{subdir}/{filename}"),
+            relative_path=(PI_EXTENSION_TARGET_DIR / filename).as_posix(),
+            version=resolved_version,
+        )
+        for filename in _discover_pi_filenames(packaged)
+    )
+
+
 def default_targets() -> dict[str, tuple[Artifact, ...]]:
-    """The shipped targets: the run-context skill, keyed on the integration."""
-    return {key: _skill_artifacts(base) for key, base in _INTEGRATION_SKILL_DIRS.items()}
+    """The shipped targets, keyed on the integration declared in ``.specify/integration.json``."""
+    targets = {key: _skill_artifacts(base) for key, base in _INTEGRATION_SKILL_DIRS.items()}
+    targets[PI_INTEGRATION] = _skill_artifacts(_FALLBACK_SKILL_DIR) + pi_extension_artifacts()
+    return targets
 
 
 def default_fallback() -> tuple[Artifact, ...]:

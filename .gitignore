@@ -45,6 +45,9 @@ specs/
 .github/agents/speckit.*.agent.md
 .github/prompts/speckit.*.prompt.md
 
+# Node / Pi extension dev tooling
+integrations/pi/node_modules/
+
 # Editors and OS
 .DS_Store
 Thumbs.db

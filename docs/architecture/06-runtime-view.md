@@ -15,7 +15,7 @@ sequenceDiagram
     participant R as run files
     U->>C: workflow-cockpit [--project PATH]
     C->>C: discover root, preflight, compatibility
-    C->>C: install frontend artifacts (skill target, non-fatal)
+    C->>C: install frontend artifacts (registered integration targets, non-fatal)
     C->>C: list workflows, present inputs
     U->>C: Start
     C->>C: refuse if the current-run pointer names a non-terminal run

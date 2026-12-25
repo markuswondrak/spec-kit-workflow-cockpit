@@ -22,7 +22,7 @@ flowchart TB
     cockpit -->|write current_run index and JSON twin| runfiles
     cockpit -->|write ownership claim| runfiles
     cockpit -->|suspend + restore| editor[$EDITOR]
-    frontend([Other frontend]) -->|context --json| cockpit
+    frontend(["Frontend / Pi adapter"]) -->|context --json| cockpit
     frontend -->|install| cockpit
     frontend -->|line-delimited JSON over .workflow-cockpit.sock| cockpit
     agent([External coding agent]) -->|invoke cockpit-run-context| runfiles
@@ -50,6 +50,7 @@ changes only through `specify workflow resume`. The headless host adds one artif
 | `$EDITOR` | suspend/restore Textual while paused at a gate | interactive |
 | External agent | `cockpit-run-context` skill reads the context index only | read |
 | Other frontends | `context --json` envelope, `install`, and the host socket | read/write |
+| Pi agent | Managed `.pi/extensions/workflow-cockpit/*.ts` adapter (read tools over `context --json`, `/spec-kit-cockpit`) and `.agents/skills/` skill | read |
 | Host socket | `.workflow-cockpit.sock` at the worktree root (gitignored) | read/write |
 
 ## External interfaces
@@ -80,6 +81,16 @@ changes only through `specify workflow resume`. The headless host adds one artif
 - **Skill:** `cockpit-run-context` consumes only the context-index path and never invokes workflow
   lifecycle commands. It stays inside the worktree: process liveness is read with `ps`, never
   `/proc`, so it triggers no out-of-project permission prompt.
+- **Pi extension adapter:** when `.specify/integration.json` declares `pi`, `workflow-cockpit
+  install` (and TUI start) installs the packaged plain-TypeScript modules from
+  `workflow_cockpit/integrations/pi/` into `.pi/extensions/workflow-cockpit/` as `managed`
+  artifacts (with `.workflow-cockpit-artifact` version sidecars) and installs
+  `cockpit-run-context` into `.agents/skills/cockpit-run-context/SKILL.md` as `user_editable`.
+  Inside Pi, the adapter exposes four read-only, view-labeled (`"file"`) tools (`cockpit_status`,
+  `cockpit_gate`, `cockpit_feature_files`, `cockpit_read_feature_file`) backed by
+  `workflow-cockpit context --json` plus the direct `/spec-kit-cockpit` command outside the model
+  loop, without spawning `specify` or signalling processes
+  ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
 - **Adoption, inspection, and deletion:** the launch screen lists bounded, read-only run descriptors.
   An adoptable `paused` run can be claimed and decided and an adoptable `failed` run claimed and
   resumed once from its recorded step; any usable run (including `running`, terminal, or

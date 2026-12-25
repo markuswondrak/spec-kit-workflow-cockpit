@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
                     "from importlib.resources import files; "
                     "assert files('workflow_cockpit.ui').joinpath('styles.tcss').is_file(); "
                     "assert files('workflow_cockpit.styling').joinpath('templates/cockpit.json').is_file(); "
-                    "assert files('workflow_cockpit.skills').joinpath('cockpit-run-context/SKILL.md').is_file()"
+                    "assert files('workflow_cockpit.skills').joinpath('cockpit-run-context/SKILL.md').is_file(); "
+                    "assert files('workflow_cockpit.integrations').joinpath('pi/index.ts').is_file()"
                 ),
             ],
             check=True,

@@ -29,6 +29,7 @@ section is the index; each ADR records context, the decision, consequences, and 
 | [0015](../decisions/0015-read-the-persisted-execution-tree.md) | The persisted execution tree is read as a versioned structure, never guessed at. |
 | [0016](../decisions/0016-headless-host-and-json-protocol.md) | A headless host owns one run over a line-delimited JSON socket, reusing the session services. |
 | [0017](../decisions/0017-installer-policies-and-read-envelope.md) | One installer with artifact policies and version markers, plus a versioned read envelope and a JSON pointer twin. |
+| [0018](../decisions/0018-pi-agent-extension-adapter.md) | The Pi agent integration is a thin managed TypeScript extension adapter over the read envelope and headless host. |
 
 ## How to add an ADR
 

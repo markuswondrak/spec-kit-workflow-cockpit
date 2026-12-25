@@ -1,0 +1,137 @@
+/**
+ * Feature detection and mode guards for Pi extension UI touchpoints.
+ *
+ * Never inspects or refuses on a Pi runtime version string. Every optional UI
+ * touchpoint is probed on the active handler's ``ctx``; missing capabilities
+ * produce a structured error (``"This Pi build lacks <capability>"``) rather
+ * than throwing.
+ */
+
+import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+
+export type ExtensionMode = ExtensionContext["mode"];
+
+export type UICapability =
+  | "notify"
+  | "setWidget"
+  | "confirm"
+  | "select"
+  | "input"
+  | "setStatus"
+  | "custom";
+
+export type DetectedCapabilities = {
+  hasUI: boolean;
+  mode: ExtensionMode | string;
+  notify: boolean;
+  setWidget: boolean;
+  confirm: boolean;
+  select: boolean;
+  input: boolean;
+  setStatus: boolean;
+  custom: boolean;
+};
+
+export type CapabilityCheckResult =
+  | { ok: true; capability: UICapability }
+  | {
+      ok: false;
+      capability: UICapability;
+      code: "capability_missing";
+      error: string;
+    };
+
+export type SafeNotifyResult =
+  | { delivered: true }
+  | {
+      delivered: false;
+      reason: "no_ui" | "capability_missing" | "notify_failed";
+      error?: string;
+    };
+
+export type UIProbeContext = {
+  mode?: ExtensionContext["mode"] | string;
+  hasUI?: boolean;
+  ui?: Partial<ExtensionUIContext> | null;
+};
+
+function hasMethod(ui: Partial<ExtensionUIContext> | null | undefined, name: UICapability): boolean {
+  if (!ui || typeof ui !== "object") return false;
+  return typeof ui[name] === "function";
+}
+
+/** Probe UI capabilities on the active context without throwing. */
+export function probeCapabilities(ctx: UIProbeContext | null | undefined): DetectedCapabilities {
+  const ui = ctx?.ui;
+  const mode = typeof ctx?.mode === "string" ? ctx.mode : "print";
+  const hasUI = Boolean(ctx?.hasUI);
+  return {
+    hasUI,
+    mode,
+    notify: hasMethod(ui, "notify"),
+    setWidget: hasMethod(ui, "setWidget"),
+    confirm: hasMethod(ui, "confirm"),
+    select: hasMethod(ui, "select"),
+    input: hasMethod(ui, "input"),
+    setStatus: hasMethod(ui, "setStatus"),
+    custom: hasMethod(ui, "custom"),
+  };
+}
+
+/** True only when the active Pi context runs in interactive TUI mode. */
+export function isTuiMode(ctx: UIProbeContext | null | undefined): boolean {
+  return Boolean(ctx?.hasUI) && ctx?.mode === "tui";
+}
+
+/** True when a dialog/notification-capable UI exists (TUI or RPC mode). */
+export function hasDialogUI(ctx: UIProbeContext | null | undefined): boolean {
+  return Boolean(ctx?.hasUI) && (ctx?.mode === "tui" || ctx?.mode === "rpc");
+}
+
+/**
+ * Verify that the active Pi build exposes ``capability`` on ``ctx.ui``.
+ *
+ * Returns a structured error with ``"This Pi build lacks <capability>"`` when
+ * the method is absent instead of throwing.
+ */
+export function requireCapability(
+  ctx: UIProbeContext | null | undefined,
+  capability: UICapability,
+): CapabilityCheckResult {
+  if (hasMethod(ctx?.ui, capability)) {
+    return { ok: true, capability };
+  }
+  return {
+    ok: false,
+    capability,
+    code: "capability_missing",
+    error: `This Pi build lacks ${capability}`,
+  };
+}
+
+/**
+ * Emit a notification when UI mode is active and ``ctx.ui.notify`` exists.
+ *
+ * Never attempts terminal UI in print/json modes and never throws if the host
+ * lacks ``notify`` or rejects a stale context call.
+ */
+export function safeNotify(
+  ctx: UIProbeContext | null | undefined,
+  message: string,
+  type: "info" | "warning" | "error" = "info",
+): SafeNotifyResult {
+  if (!ctx?.hasUI || ctx.mode === "print" || ctx.mode === "json") {
+    return { delivered: false, reason: "no_ui" };
+  }
+  const check = requireCapability(ctx, "notify");
+  if (!check.ok) {
+    return { delivered: false, reason: "capability_missing", error: check.error };
+  }
+  try {
+    ctx.ui?.notify?.(message, type);
+    return { delivered: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { delivered: false, reason: "notify_failed", error: detail };
+  }
+}

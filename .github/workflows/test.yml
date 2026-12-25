@@ -45,6 +45,23 @@ jobs:
         env:
           WORKFLOW_COCKPIT_REAL_SPECIFY: ${{ runner.temp }}/engine/bin/specify
 
+  pi-extension:
+    name: Pi extension TypeScript check & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: integrations/pi/pnpm-lock.yaml
+      - run: pnpm --dir integrations/pi install --frozen-lockfile
+      - run: pnpm --dir integrations/pi run typecheck
+      - run: pnpm --dir integrations/pi run test
+
   distribution:
     name: Build and install artifacts
     runs-on: ubuntu-latest
