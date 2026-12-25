@@ -325,8 +325,8 @@ test("read tools refresh widget immediately and never call pi.sendMessage in #38
   assert.equal(tui.notifications.length, 1);
   assert.equal(sendMessageCalls, 0);
 
-  // Subsequent /spec-kit-cockpit shows full summary (including process graph) with only 1 toast.
-  await harness.commands.get("spec-kit-cockpit")!.handler("", tui.ctx);
+  // Subsequent /spec-kit-cockpit status shows full summary (including process graph) with only 1 toast.
+  await harness.commands.get("spec-kit-cockpit")!.handler("status", tui.ctx);
   assert.equal(tui.notifications.length, 2);
   assert.match(tui.notifications[1]!.message, /Process graph:/);
   assert.equal(sendMessageCalls, 0);

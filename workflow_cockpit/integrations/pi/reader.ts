@@ -251,11 +251,13 @@ function analyzeInstallOutput(stdout: string): {
 }
 
 function formatMismatchMessage(
+  label: "schema_version" | "protocol_version",
   reportedVersion: number,
   supportedVersion: number,
   outcome: SelfUpdateOutcome,
 ): string {
-  const prefix = `Read envelope schema_version ${reportedVersion} does not match supported version ${supportedVersion}.`;
+  const subject = label === "protocol_version" ? "Host protocol_version" : "Read envelope schema_version";
+  const prefix = `${subject} ${reportedVersion} does not match supported version ${supportedVersion}.`;
   if (outcome.skipped_already_attempted) {
     const suffix = outcome.residual_incompatibility
       ? "Run /reload in Pi, or upgrade workflow-cockpit if incompatibility persists."
@@ -270,6 +272,13 @@ function formatMismatchMessage(
   }
   return `${prefix} Ran 'workflow-cockpit install', but managed extension artifacts were unchanged (residual incompatibility). Run /reload in Pi or align your workflow-cockpit installation.`;
 }
+
+export type VersionMismatchUpdateResult = {
+  outcome: SelfUpdateOutcome;
+  message: string;
+  exitCode: number | null;
+  stderr: string | null;
+};
 
 async function runSelfUpdateInstall(
   cwd: string,
@@ -335,14 +344,19 @@ async function runSelfUpdateInstall(
   };
 }
 
-async function handleSchemaMismatch(
+/**
+ * Shared ADR-0017 once-per-session self-update handler for both read-envelope
+ * ``schema_version`` and headless-host ``protocol_version`` mismatches.
+ */
+export async function runVersionMismatchSelfUpdate(
   cwd: string,
+  label: "schema_version" | "protocol_version",
   reportedVersion: number,
   supportedVersion: number,
-  executable: string,
-  runner: CommandRunner,
-  options: ReadFileViewOptions,
-): Promise<CockpitError> {
+  options: ReadFileViewOptions = {},
+): Promise<VersionMismatchUpdateResult> {
+  const runner = options.runner ?? defaultCommandRunner;
+  const executable = resolveExecutable(options.executable);
   const session = options.session;
   let exitCode: number | null = null;
   let stderr: string | null = null;
@@ -366,17 +380,34 @@ async function handleSchemaMismatch(
       }
     : runResult.outcome;
 
-  return makeError(
-    "schema_mismatch",
-    formatMismatchMessage(reportedVersion, supportedVersion, outcome),
-    {
-      exit_code: exitCode,
-      stderr,
-      reported_schema_version: reportedVersion,
-      supported_schema_version: supportedVersion,
-      self_update: outcome,
-    },
+  return {
+    outcome,
+    message: formatMismatchMessage(label, reportedVersion, supportedVersion, outcome),
+    exitCode,
+    stderr,
+  };
+}
+
+async function handleSchemaMismatch(
+  cwd: string,
+  reportedVersion: number,
+  supportedVersion: number,
+  options: ReadFileViewOptions,
+): Promise<CockpitError> {
+  const update = await runVersionMismatchSelfUpdate(
+    cwd,
+    "schema_version",
+    reportedVersion,
+    supportedVersion,
+    options,
   );
+  return makeError("schema_mismatch", update.message, {
+    exit_code: update.exitCode,
+    stderr: update.stderr,
+    reported_schema_version: reportedVersion,
+    supported_schema_version: supportedVersion,
+    self_update: update.outcome,
+  });
 }
 
 /**
@@ -449,8 +480,6 @@ export async function readFileView(
       cwd,
       validated.reportedVersion,
       validated.supportedVersion,
-      executable,
-      runner,
       options,
     );
     return { ok: false, error: mismatchError };

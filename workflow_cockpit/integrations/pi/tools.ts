@@ -1,10 +1,12 @@
 /**
- * Four read-only Workflow Cockpit tools backed by ``workflow-cockpit context --json``.
+ * Four read-only Workflow Cockpit tools.
  *
- * All tools declare ``annotations: { readOnlyHint: true }``, TypeBox
- * ``parameters`` and ``outputSchema``, return ``structuredContent`` labeled
- * with ``view: "file"``, surface ``conditions`` verbatim without inferring
- * state, and convert failures to structured ``isError: true`` results.
+ * ``cockpit_status`` and ``cockpit_gate`` report ``view: "owner"`` (including
+ * owner-internal ``claim``, ``host``, ``gate.token``, and extended
+ * ``gate.ledger``) when backed by a live headless host owning the run, and
+ * ``view: "file"`` when reading persisted files alone.
+ * ``cockpit_feature_files`` and ``cockpit_read_feature_file`` are always
+ * ``view: "file"``.
  */
 
 import type {
@@ -14,8 +16,17 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
+
+type StructuredJson = NonNullable<AgentToolResult["structuredContent"]>;
 import { VIEW_FILE, summarizeProjection, type ReadEnvelope } from "./envelope.ts";
 import { enrichFeatureFileEntries, toFileUri } from "./links.ts";
+import {
+  SUPPORTED_PROTOCOL_VERSION,
+  VIEW_OWNER,
+  type CockpitHostClient,
+  type HostGatePayload,
+  type HostStatusResult,
+} from "./host_client.ts";
 import {
   readFileView,
   type CockpitError,
@@ -54,8 +65,13 @@ export type ReadToolsConfig = {
   timeoutMs?: number;
   installTimeoutMs?: number;
   maxBufferBytes?: number;
+  hostClient?: CockpitHostClient;
   /** Optional callback to refresh UI status widget & gate notifications immediately. */
-  onEnvelopeRead?: (envelope: ReadEnvelope, ctx: ExtensionToolContext) => void;
+  onEnvelopeRead?: (
+    envelope: ReadEnvelope,
+    ctx: ExtensionToolContext,
+    ownership?: { ownsRun: boolean; ownedRunId: string | null },
+  ) => void;
 };
 
 const READ_ONLY_ANNOTATIONS: ToolAnnotations = {
@@ -122,6 +138,48 @@ function cwdFromContext(ctx: ExtensionToolContext | undefined): string {
   return ctx?.cwd || process.cwd();
 }
 
+async function queryOwnerStatus(
+  hostClient: CockpitHostClient | undefined,
+  cwd: string,
+): Promise<HostStatusResult | null> {
+  if (!hostClient) return null;
+  const connected = hostClient.connected || (await hostClient.probeAndConnect(cwd));
+  if (!connected) return null;
+  const res = await hostClient.status(cwd);
+  if (!res.ok) return null;
+  if (res.value.run === null || res.value.claim === "live_foreign") {
+    return null;
+  }
+  return res.value;
+}
+
+function mergeOwnerGate(
+  hostGate: HostGatePayload,
+  fileGate: ReadEnvelope["gate"],
+): NonNullable<GateOutput["gate"]> {
+  return {
+    id: hostGate.id,
+    runtime_step_id: hostGate.runtime_step_id,
+    kind: hostGate.blocked ? "blocked" : fileGate?.kind ?? "structured",
+    message: hostGate.message,
+    options: [...hostGate.options],
+    on_reject: hostGate.on_reject,
+    scope_path: [...hostGate.scope_path],
+    token: hostGate.token,
+    ledger: {
+      state: hostGate.ledger.state,
+      attempts: fileGate?.ledger.attempts ?? 0,
+      acknowledged: hostGate.ledger.acknowledged,
+      reason: hostGate.ledger.reason,
+      reason_kind: hostGate.ledger.reason_kind,
+    },
+    selectable: hostGate.selectable,
+    blocked: hostGate.blocked,
+    reason: hostGate.ledger.reason,
+    reason_kind: hostGate.ledger.reason_kind,
+  };
+}
+
 export function createCockpitStatusTool(
   config: ReadToolsConfig,
 ): ToolDefinition<typeof EmptyParamsSchema, CockpitToolDetails> {
@@ -130,36 +188,58 @@ export function createCockpitStatusTool(
     name,
     label: "Cockpit Status",
     description:
-      "Read the current Workflow Cockpit run status, pointer, workflow, branch, owner, composed-aware step, projection summary, and source conditions from persisted files (file view).",
+      "Read the current Workflow Cockpit run status, pointer, workflow, branch, owner, composed-aware step, projection summary, and source conditions (owner view when a live host owns the run, else file view).",
     promptSnippet: "Read Workflow Cockpit run status, step, projection, and conditions",
     parameters: EmptyParamsSchema,
     outputSchema: StatusOutputSchema,
     annotations: READ_ONLY_ANNOTATIONS,
     async execute(_toolCallId, _params, signal, _onUpdate, ctx) {
       config.session.ensureBound();
-      const result = await readFileView(
-        cwdFromContext(ctx),
-        readOptionsFromConfig(config, signal),
-      );
+      const cwd = cwdFromContext(ctx);
+      const result = await readFileView(cwd, readOptionsFromConfig(config, signal));
       if (!result.ok) {
         return errorResult(name, result.error);
       }
       const { envelope } = result;
-      config.onEnvelopeRead?.(envelope, ctx);
+      const ownerStatus = await queryOwnerStatus(config.hostClient, cwd);
+      const isOwnerView = ownerStatus !== null && ownerStatus.run !== null;
+      config.onEnvelopeRead?.(envelope, ctx, {
+        ownsRun: isOwnerView,
+        ownedRunId: isOwnerView ? ownerStatus.run!.run_id : null,
+      });
+      const runPayload =
+        isOwnerView && ownerStatus.run
+          ? {
+              run_id: ownerStatus.run.run_id,
+              workflow_id: ownerStatus.run.workflow_id || envelope.run?.workflow_id || null,
+              branch: ownerStatus.run.branch ?? envelope.run?.branch ?? null,
+              status: envelope.run === null ? ownerStatus.run.status : envelope.run.status,
+              owner: ownerStatus.claim,
+            }
+          : envelope.run;
+
       const payload: StatusOutput = {
-        view: VIEW_FILE,
+        view: isOwnerView ? VIEW_OWNER : VIEW_FILE,
         schema_version: envelope.schema_version,
         pointer: envelope.pointer,
-        run: envelope.run,
+        run: runPayload,
         step: envelope.step,
         projection: summarizeProjection(envelope.projection),
         conditions: envelope.conditions,
+        owner_view: isOwnerView
+          ? {
+              protocol_version: SUPPORTED_PROTOCOL_VERSION,
+              claim: ownerStatus.claim,
+              host: ownerStatus.host,
+              run: ownerStatus.run,
+            }
+          : null,
       };
       const text = formatStatusText(payload);
       return {
         content: [{ type: "text", text }],
-        details: { view: VIEW_FILE, ok: true, tool: name, summary: text },
-        structuredContent: payload,
+        details: { view: payload.view, ok: true, tool: name, summary: text },
+        structuredContent: payload as unknown as StructuredJson,
       };
     },
     ...createSimpleToolRenderers(name),
@@ -174,7 +254,7 @@ export function createCockpitGateTool(
     name,
     label: "Cockpit Gate",
     description:
-      "Read the currently open Workflow Cockpit gate (id, runtime_step_id, message, exact declared options, on_reject, scope_path, blocked status, and ledger) or null when no gate is open, plus conditions (file view).",
+      "Read the currently open Workflow Cockpit gate (id, runtime_step_id, message, exact declared options, on_reject, scope_path, blocked status, and ledger; plus owner token when backed by a live host) or null when none is open.",
     promptSnippet: "Read the open Workflow Cockpit gate and declared options",
     parameters: EmptyParamsSchema,
     outputSchema: GateOutputSchema,
@@ -182,21 +262,38 @@ export function createCockpitGateTool(
     async execute(_toolCallId, _params, signal, _onUpdate, ctx) {
       config.session.ensureBound();
       const cwd = cwdFromContext(ctx);
-      const result = await readFileView(
-        cwd,
-        readOptionsFromConfig(config, signal),
-      );
+      const result = await readFileView(cwd, readOptionsFromConfig(config, signal));
       if (!result.ok) {
         return errorResult(name, result.error);
       }
       const { envelope } = result;
-      config.onEnvelopeRead?.(envelope, ctx);
+      const ownerStatus = await queryOwnerStatus(config.hostClient, cwd);
+      const isOwnerView = ownerStatus !== null && ownerStatus.run !== null;
+      config.onEnvelopeRead?.(envelope, ctx, {
+        ownsRun: isOwnerView,
+        ownedRunId: isOwnerView ? ownerStatus.run!.run_id : null,
+      });
+      let view: "file" | "owner" = VIEW_FILE;
+      let gate: GateOutput["gate"] = envelope.gate;
+      let runId = envelope.run?.run_id ?? null;
+
+      if (isOwnerView && config.hostClient) {
+        view = VIEW_OWNER;
+        runId = ownerStatus.run!.run_id;
+        const gateRes = await config.hostClient.gate(cwd);
+        if (gateRes.ok) {
+          gate = mergeOwnerGate(gateRes.value.gate, envelope.gate);
+        } else if (gateRes.error.code === "gate_not_open") {
+          gate = null;
+        }
+      }
+
       const payload: GateOutput = {
-        view: VIEW_FILE,
+        view,
         schema_version: envelope.schema_version,
         pointer: envelope.pointer,
-        run_id: envelope.run?.run_id ?? null,
-        gate: envelope.gate,
+        run_id: runId,
+        gate,
         conditions: envelope.conditions,
       };
       const reviewFiles =
@@ -209,13 +306,13 @@ export function createCockpitGateTool(
       return {
         content: [{ type: "text", text }],
         details: {
-          view: VIEW_FILE,
+          view: payload.view,
           ok: true,
           tool: name,
           summary: text,
           ...(tuiText ? { tuiText } : {}),
         },
-        structuredContent: payload,
+        structuredContent: payload as unknown as StructuredJson,
       };
     },
     ...createSimpleToolRenderers(name),
