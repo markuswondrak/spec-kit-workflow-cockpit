@@ -7,9 +7,22 @@
  * than throwing.
  */
 
-import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionContext,
+  ExtensionUIContext,
+  ExtensionWidgetOptions,
+  Theme,
+} from "@earendil-works/pi-coding-agent";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 
 export type ExtensionMode = ExtensionContext["mode"];
+
+export type WidgetComponentFactory = (
+  tui: TUI,
+  theme: Theme,
+) => Component & { dispose?(): void };
+
+export type WidgetContent = string[] | WidgetComponentFactory | undefined;
 
 export type UICapability =
   | "notify"
@@ -46,6 +59,14 @@ export type SafeNotifyResult =
   | {
       delivered: false;
       reason: "no_ui" | "capability_missing" | "notify_failed";
+      error?: string;
+    };
+
+export type SafeSetWidgetResult =
+  | { applied: true }
+  | {
+      applied: false;
+      reason: "no_ui" | "capability_missing" | "set_widget_failed";
       error?: string;
     };
 
@@ -133,5 +154,35 @@ export function safeNotify(
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     return { delivered: false, reason: "notify_failed", error: detail };
+  }
+}
+
+/**
+ * Update or clear a status widget when UI mode is active and ``ctx.ui.setWidget``
+ * exists. Never attempts terminal UI in print/json modes and never throws.
+ */
+export function safeSetWidget(
+  ctx: UIProbeContext | null | undefined,
+  key: string,
+  content: WidgetContent,
+  options?: ExtensionWidgetOptions,
+): SafeSetWidgetResult {
+  if (!ctx?.hasUI || ctx.mode === "print" || ctx.mode === "json") {
+    return { applied: false, reason: "no_ui" };
+  }
+  const check = requireCapability(ctx, "setWidget");
+  if (!check.ok) {
+    return { applied: false, reason: "capability_missing", error: check.error };
+  }
+  try {
+    if (typeof content === "function") {
+      ctx.ui?.setWidget?.(key, content, options);
+    } else {
+      ctx.ui?.setWidget?.(key, content, options);
+    }
+    return { applied: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { applied: false, reason: "set_widget_failed", error: detail };
   }
 }

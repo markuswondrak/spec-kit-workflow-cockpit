@@ -24,6 +24,7 @@ import {
   type LinkRenderMode,
 } from "./links.ts";
 import type { CockpitError } from "./reader.ts";
+import { formatProcessGraphLines } from "./widget.ts";
 import type {
   EmptyParams,
   EmptyParamsSchema,
@@ -221,6 +222,15 @@ export function formatCommandSummary(
     if (gate.blocked && gate.reason) {
       lines.push(`  Blocked: ${gate.reason}`);
     }
+  }
+
+  if (envelope.projection !== null && envelope.projection.nodes.length > 0) {
+    lines.push("Process graph:");
+    lines.push(
+      ...formatProcessGraphLines(envelope.projection, {
+        rootWorkflowId: envelope.run?.workflow_id ?? null,
+      }),
+    );
   }
 
   if (envelope.feature_files.entries.length > 0) {
