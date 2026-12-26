@@ -225,6 +225,24 @@ reload or a disconnect never kills a step. Mutating operations serialise on one 
 blocking session work runs in worker threads, so the loop that reads sockets and evaluates lifetime
 never stalls.
 
+### Pi extension host attachment and confirmed lifecycle
+
+On `session_start`, the Pi extension silently reattaches if `<worktree>/.workflow-cockpit.sock` is
+already live; when a lifecycle action needs a host and none is listening, it launches detached
+`workflow-cockpit serve` and connects (reconnecting cleanly on `host_already_running`). While
+connected, host-pushed `status_changed`, `gate_open`, and `terminal` events drive the inline
+`"workflow-cockpit-status"` widget and human gate notifications, falling back automatically to
+bounded file-view polling on disconnect; host `gate_open` events for selectable gates also wake
+the agent once per gate token (`pi.sendMessage(..., { triggerTurn: true, ... })`, queued while
+busy) without authorizing autonomous decisions. Lifecycle writes (`cockpit_start`,
+`cockpit_decide`, `cockpit_abort`, and direct `/spec-kit-cockpit` / `alt+c` actions) require
+`ctx.hasUI` and an explicit one-keypress `ctx.ui.confirm` after validating `run_id` and exact
+declared gate options, surfacing structured refusals (`ui_required`, `claim_live_foreign`,
+`run_in_progress`, `undeclared_option`, `stale_token`, `gate_not_open`, `socket_path_too_long`)
+before mutating state. On `session_shutdown`, the extension closes only its client socket so the
+detached host keeps owning any active step
+([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
+
 ## Process and state reconciliation
 
 | Process | Persisted state | Cockpit interpretation |
