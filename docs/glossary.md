@@ -60,6 +60,8 @@ is used differently in code, the code wins for behavior; this file wins for inte
 | **Integration installer** | `IntegrationInstaller`: the single install/update path for frontend artifacts, keyed on the project integration, with per-artifact policies. | A package manager or the engine's own installer. |
 | **User-editable artifact** | An installer artifact installed once and then owned by the user; an existing file is never overwritten. | A managed artifact, which the package may replace. |
 | **Managed artifact** | An installer artifact owned by the package, carrying a version marker and replaced atomically when the packaged version differs. | A user-editable artifact. |
+| **Pi extension adapter** | The thin, packaged plain-TypeScript extension installed into `.pi/extensions/workflow-cockpit/` as managed artifacts; renders and routes over the read envelope and headless host without owning the engine or lifecycle logic. | A second lifecycle implementation or the Textual TUI; it never spawns `specify` or signals a process. |
+| **View label** | The explicit `"file"` (stateless read envelope) or `"owner"` (headless host) tag on an adapter tool result so callers distinguish read-only file views from owner-view responses. | Persisted run status, which comes from `state.json`. |
 | **Skill** | `cockpit-run-context`, installed at start into the project integration's skills directory and invoked in a user-chosen external agent. | A Cockpit-managed process. |
 | **Overlay** | An enabled modification applied to a workflow definition before resolution. | A theme or styling template. |
 | **Control Flow Graph** | The declared nodes, edges, branches, loops and calls of a workflow, and for a bound run the nested scopes built from the frozen execution tree. | Runtime status; the graph carries no persisted state. |
@@ -77,3 +79,4 @@ is used differently in code, the code wins for behavior; this file wins for inte
 - A **scope path** names scopes; an **occurrence path** is the engine's index-based log key. They are not interchangeable.
 - A **file view** is the read command's envelope; a **snapshot** is the in-process value the UI renders. Never use them interchangeably.
 - The **context index** is Markdown for agents; the **machine-readable pointer** is its JSON twin. They are one pointer pair, not two pointers.
+- The Pi slash command is **`/spec-kit-cockpit`** (never `/cockpit`); the extension is a **Pi extension adapter**, never an engine owner or a second lifecycle core.

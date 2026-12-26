@@ -49,7 +49,7 @@ flowchart TB
 | Component | Responsibility |
 |---|---|
 | `cli` | `workflow-cockpit` entry point and argument parsing (`--project`, `--specify`) for four surfaces: the default Textual cockpit, `context`, `install`, and `serve`; no config file. |
-| `IntegrationInstaller` | The single install/update path for frontend artifacts, keyed on the project integration; per-artifact `user_editable`/`managed` policies, version markers, atomic writes, and a never-fatal report. Replaces `SkillInstaller`. |
+| `IntegrationInstaller` | The single install/update path for frontend artifacts, keyed on the project integration; per-artifact `user_editable`/`managed` policies, version markers, atomic writes, and a never-fatal report. Ships the skill targets plus the `pi` target (discovering packaged `workflow_cockpit/integrations/pi/*.ts` as `managed` artifacts alongside the `user_editable` skill in `.agents/skills/`). Replaces `SkillInstaller`. |
 | `ProjectDiscovery` | Locate the nearest Spec Kit project root from the current directory. |
 | `Preflight` | Validate platform, Git worktree with `HEAD`, project initialization, and prerequisites with actionable errors. |
 | `Compatibility` | Resolve and retain one `specify` executable; enforce `>=1.0,<2.0` and run non-mutating capability probes. |
@@ -154,6 +154,8 @@ history on `EngineSupervisor.normalizer` (see the [Runtime View](06-runtime-view
 | `IntegrationDescriptor` | Tolerant read of `.specify/integration.json` `default_integration`, else the bare `integration` key; never raises. |
 | `StylingResolver` | Resolve override -> integration -> `cockpit` default, with a non-fatal fallback notice. |
 | `cockpit-skill` | Markdown skill for a user-chosen external agent; consumes only the context-index path; installed into the project integration by the shared installer as a `user_editable` artifact. |
+| `pi-extension` (`integrations/pi/*.ts`) | Plain TypeScript Pi extension adapter packaged in `workflow_cockpit/integrations/pi/` (no build step, no `node_modules`, zero Python Node/Pi dependency) and installed into `.pi/extensions/workflow-cockpit/` as `managed` artifacts. Exposes four bounded, view-labeled (`"file"`) read tools (`cockpit_status`, `cockpit_gate`, `cockpit_feature_files`, `cockpit_read_feature_file`) over `context --json`, the `/spec-kit-cockpit` command, runtime UI feature detection, per-session lifecycle binding without captured `ctx`, and [ADR 0017](../decisions/0017-installer-policies-and-read-envelope.md) schema-version self-update ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)). |
 
-Source lives in `workflow_cockpit/{bootstrap,engine,services,session,ui,styling,skills}/`. The visual
-prototype in `workflow_ui/prototype/` is not shipped.
+Source lives in `workflow_cockpit/{bootstrap,engine,host,integrations,services,session,skills,styling,ui}/`.
+Repo-only TypeScript typecheck/test configuration lives in `integrations/pi/` and the visual
+prototype in `workflow_ui/prototype/`; neither is shipped in the wheel.

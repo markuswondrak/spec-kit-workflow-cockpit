@@ -60,6 +60,7 @@ include = ["workflow_cockpit*"]
 "workflow_cockpit.ui" = ["styles.tcss"]
 "workflow_cockpit.styling" = ["templates/*.json"]
 "workflow_cockpit.skills" = ["cockpit-run-context/SKILL.md"]
+"workflow_cockpit.integrations" = ["pi/*.ts"]
 
 [tool.ruff]
 target-version = "py310"

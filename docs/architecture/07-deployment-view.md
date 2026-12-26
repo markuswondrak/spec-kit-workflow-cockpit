@@ -24,11 +24,13 @@ flowchart LR
 | Artifact | Contents |
 |---|---|
 | `workflow_cockpit` package | All runtime code and `ui/styles.tcss`. |
-| Package data | `styling/templates/*.json`, `skills/cockpit-run-context/SKILL.md`. |
+| Package data | `styling/templates/*.json`, `skills/cockpit-run-context/SKILL.md`, `integrations/pi/*.ts` (plain TypeScript modules; zero Node/Pi runtime dependency). |
 | Console script | `workflow-cockpit = workflow_cockpit.cli:main`. |
 
 Repo-only tooling is deliberately not packaged: Extended Flow is installed into the target Spec Kit
-project from its GitHub catalog, while `workflow_ui/prototype/` remains visual-only tooling.
+project from its GitHub catalog, `integrations/pi/` holds dev/CI TypeScript typecheck and
+unit-test configuration only (no `node_modules` in the wheel), and `workflow_ui/prototype/`
+remains visual-only tooling.
 
 ## Project layout
 
@@ -37,23 +39,30 @@ AGENTS.md                     always-on agent context
 docs/architecture/            arc42 sections (this set)
 docs/decisions/               numbered ADRs
 docs/glossary.md              pinned vocabulary
-workflow_cockpit/             application source
+workflow_cockpit/             application source (including packaged integrations/pi/*.ts)
+integrations/pi/              dev/CI TypeScript typecheck and unit tests (not shipped)
 tests/                        unit, textual, contract, pty, docs
 scripts/setup-speckit.sh      Extended Flow bootstrap (GitHub by default)
 workflow_ui/prototype/        visual-only prototype
 ```
 
-A run deploys nothing: the application reads and writes inside the target project's
-`.specify/` tree only.
+A run deploys no external service: run state stays inside the target project's `.specify/` tree,
+`install` writes project-local integration artifacts (such as `.agents/skills/` and
+`.pi/extensions/workflow-cockpit/`), and `serve` binds the gitignored `.workflow-cockpit.sock` at
+the worktree root.
 
 ## CI and platforms
 
 `.github/workflows/test.yml` runs on every push and pull request. Its test matrix runs
 `ruff check workflow_cockpit tests` and the full suite on `ubuntu-latest` for Python 3.10, 3.11,
-and 3.12. `.github/workflows/test-macos.yml` runs the same suite on `macos-latest` with Python
-3.12 on `main` pushes, nightly, and via manual dispatch so hosted macOS capacity limits never block
-PRs or releases. A dependent distribution job in `test.yml` builds both artifacts and installs the
-wheel in a fresh virtual environment:
+and 3.12. A separate Node/`pnpm` job in `test.yml` runs `tsc --noEmit` (against pinned
+`@earendil-works/pi-coding-agent` `1.3.x` types) and TypeScript unit tests in `integrations/pi/`,
+keeping Node and Pi out of the Python test and distribution jobs
+([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)). `.github/workflows/test-macos.yml`
+runs the Python suite on `macos-latest` with Python 3.12 on `main` pushes, nightly, and via manual
+dispatch so hosted macOS capacity limits never block PRs or releases. A dependent distribution job
+in `test.yml` builds both artifacts and installs the wheel in a fresh virtual environment, where
+`tests/release/smoke.py` also verifies the packaged Pi extension resources:
 
 ```bash
 python -m pip install -e ".[test]"
@@ -70,5 +79,7 @@ ancestor of `main` or that does not match the package version, rebuilds and smok
 artifacts, and publishes a GitHub Release with generated notes. GitHub is the distribution channel;
 PyPI publishing is deliberately not configured.
 
-The real-`specify` contract suite skips unless a pinned executable is provisioned; every other
-suite is capability-gated. WSL uses the same command and is validated manually.
+The opt-in real-`specify` (`WORKFLOW_COCKPIT_REAL_SPECIFY`) and real-Pi
+(`WORKFLOW_COCKPIT_REAL_PI`, `tests/contract/test_real_pi.py`) contract suites skip cleanly unless
+pointed at a pinned executable; every other suite is capability-gated. WSL uses the same command
+and is validated manually.
