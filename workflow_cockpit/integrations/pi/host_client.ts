@@ -24,6 +24,8 @@ import {
   type HostEvent,
   type HostGateLedger,
   type HostGatePayload,
+  type HostResumeAffordance,
+  type HostResumeResult,
   type HostRunSummary,
   type HostStatusResult,
   type HostValidateResult,
@@ -57,6 +59,8 @@ export type {
   HostEvent,
   HostGateLedger,
   HostGatePayload,
+  HostResumeAffordance,
+  HostResumeResult,
   HostRunSummary,
   HostStatusResult,
   HostValidateResult,
@@ -113,6 +117,8 @@ export type CockpitHostClient = {
     token: string,
   ): Promise<HostResult<{ run: HostRunSummary | null; option: string }>>;
   abort(cwd: string): Promise<HostResult<HostAbortResult>>;
+  adopt(cwd: string, runId: string): Promise<HostResult<{ run: HostRunSummary | null }>>;
+  resume(cwd: string, token: string): Promise<HostResult<HostResumeResult>>;
 };
 
 export function createCockpitHostClient(options: HostClientOptions): CockpitHostClient {
@@ -452,5 +458,7 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
     decide: (cwd, option, token) =>
       requestOp<{ run: HostRunSummary | null; option: string }>(cwd, "decide", { option, token }),
     abort: (cwd) => requestOp<HostAbortResult>(cwd, "abort"),
+    adopt: (cwd, runId) => requestOp<{ run: HostRunSummary | null }>(cwd, "adopt", { run_id: runId }),
+    resume: (cwd, token) => requestOp<HostResumeResult>(cwd, "resume", { token }),
   };
 }
