@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import threading
 import time
@@ -17,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from tests.contract.pi_support import (
-    DEFERRED_HANDOVER_TOOLS,
     EXPECTED_COMMAND,
     EXPECTED_LIFECYCLE_TOOLS,
     EXPECTED_READ_TOOLS,
+    FORBIDDEN_AGENT_TOOLS,
     REAL_PI,
     PiRpcClient,
     RealPiTestCase,
@@ -31,22 +32,57 @@ from workflow_cockpit.host import protocol as p
 from workflow_cockpit.host.lifetime import HostLifetime
 from workflow_cockpit.host.operations import HostOperations
 from workflow_cockpit.host.server import HostServer, probe_socket
+from workflow_cockpit.services.run_claim import ClaimState, RunClaimStore, current_claim
 from workflow_cockpit.services.snapshot import GateSnapshot, GateState
 
 
 class PersistingFakeSession(FakeSession):
-    """FakeSession that mirrors gate decisions and aborts onto ``state.json``."""
+    """FakeSession mirroring adopt, gate decisions, abort, and resume onto ``state.json``."""
 
-    def __init__(self, project_root: Path, run_id: str, *, status: str = "paused", gate: GateSnapshot | None = None):
+    def __init__(
+        self,
+        project_root: Path,
+        run_id: str,
+        *,
+        status: str = "paused",
+        gate: GateSnapshot | None = None,
+        owner_id: str = "host-contract-owner",
+    ):
         super().__init__(status=status)
         self.project_root = Path(project_root)
         self.run_id = run_id
+        self.owner_id = owner_id
         self.branch = "master"
         self.gate = gate
         self.current_step_id = "review" if gate is not None else "prepare"
 
     def _state_path(self) -> Path:
         return Path(self.project_root) / ".specify" / "workflows" / "runs" / self.run_id / "state.json"
+
+    def adopt(self, run_id: str):
+        store = RunClaimStore(Path(self.project_root))
+        if store.claim_state(run_id, self.owner_id) is ClaimState.LIVE_FOREIGN:
+            raise RuntimeError(f"Another live Cockpit owns {run_id!r}; refusing to adopt it.")
+        state_path = Path(self.project_root) / ".specify" / "workflows" / "runs" / run_id / "state.json"
+        persisted = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+        status = str(persisted.get("status") or "paused")
+        self.adopted_run = run_id
+        self.run_id = run_id
+        self.started = True
+        self.status = status
+        self.current_step_id = persisted.get("current_step_id") or ("review" if status == "paused" else "prepare")
+        self.gate = ready_gate(f"tok-adopted-{run_id}") if status == "paused" else None
+        store.acquire(run_id, current_claim(run_id, self.owner_id, pid=os.getpid(), branch=self.branch))
+        return self.snapshot()
+
+    def resume_run(self, token: str):
+        snapshot = super().resume_run(token)
+        path = self._state_path()
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(status="running", error=None)
+            path.write_text(json.dumps(data), encoding="utf-8")
+        return snapshot
 
     def submit_decision(self, choice: str, token: str):
         super().submit_decision(choice, token)
@@ -178,7 +214,7 @@ class RealPiLifecycleTests(RealPiTestCase):
         path = self.root / ".specify" / "workflows" / "runs" / run_id / "state.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def test_pi_discovers_lifecycle_tools_without_handover_tools(self):
+    def test_pi_discovers_all_eight_tools_without_resume_tool(self):
         code, _out, err = self._run_install()
         self.assertEqual(code, 0, err)
 
@@ -188,9 +224,16 @@ class RealPiLifecycleTests(RealPiTestCase):
             self.assertTrue(client.request("cmd-1", {"type": "get_commands"}).get("success"))
             tools = self._read_probe_tools(client)
             expected = EXPECTED_READ_TOOLS | EXPECTED_LIFECYCLE_TOOLS
+            self.assertEqual(len(expected), 8)
             self.assertTrue(expected.issubset(tools), f"missing tools: {expected - tools}; got {sorted(tools)}")
-            for deferred in DEFERRED_HANDOVER_TOOLS:
-                self.assertNotIn(deferred, tools, f"handover tool {deferred!r} must not ship in #39")
+            cockpit_tools = {name for name in tools if name.startswith("cockpit_")}
+            self.assertEqual(cockpit_tools, expected, f"unexpected cockpit tools: {sorted(cockpit_tools)}")
+            for forbidden in FORBIDDEN_AGENT_TOOLS:
+                self.assertNotIn(forbidden, tools, f"user-only resume must never be an agent tool: {forbidden!r}")
+            self.assertFalse(
+                any("resume" in name.lower() for name in cockpit_tools),
+                f"user-only resume exposed as cockpit tool: {sorted(cockpit_tools)}",
+            )
         finally:
             client.close()
 

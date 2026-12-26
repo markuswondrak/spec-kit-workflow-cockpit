@@ -301,6 +301,10 @@ class HostServer:
         status = getattr(snapshot, "status", None)
         if not getattr(snapshot, "terminal", False):
             status = getattr(snapshot, "engine_status", None) or status
+        if run_id and self._awaiting_resume(snapshot):
+            # An adopted failed run that can still be resumed stays alive while a
+            # client is connected and releases after the grace window if unattended.
+            status = "paused"
         state = self.lifetime.observe(
             run_status=status if run_id else None,
             clients=len(self._clients),
@@ -308,6 +312,14 @@ class HostServer:
         )
         if state == "releasing":
             await self._release(snapshot)
+
+    def _awaiting_resume(self, snapshot: Any) -> bool:
+        if not getattr(snapshot, "adopted", False):
+            return False
+        resume_fn = getattr(self.session, "resume_decision", None)
+        if not callable(resume_fn):
+            return False
+        return bool(getattr(resume_fn(), "available", False))
 
     def _events_for(self, previous: Any, current: Any) -> list[tuple[str, dict[str, Any]]]:
         """Events implied by the change between two snapshots, in a stable order."""

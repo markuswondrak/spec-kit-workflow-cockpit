@@ -64,12 +64,26 @@ export type HostGatePayload = {
   blocked: boolean;
 };
 
+export type HostResumeAffordance = {
+  available: boolean;
+  reason: string;
+  step_id: string | null;
+  step_label: string;
+  token: string | null;
+};
+
 export type HostStatusResult = {
   host: Record<string, unknown>;
   claim: string;
   run: HostRunSummary | null;
-  resume: Record<string, unknown> | null;
+  resume: HostResumeAffordance | null;
   user_only: boolean;
+};
+
+export type HostResumeResult = {
+  run: HostRunSummary | null;
+  user_only: boolean;
+  reason: string;
 };
 
 export type HostAbortResult = {

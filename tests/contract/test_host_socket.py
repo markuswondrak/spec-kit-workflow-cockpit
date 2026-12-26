@@ -250,6 +250,53 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.closed)
         self.assertFalse(self.server.socket_path.exists())
 
+    async def test_adopted_resumable_failed_run_stays_alive_for_client_resume(self):
+        self.session.run_id = ""
+        self.session.status = "idle"
+        await self.start()
+        reader, writer = await self.connect()
+        try:
+            async def send(op: str, args: dict | None = None, *, req_id: str) -> dict:
+                writer.write(p.encode(p.request(op, args, id=req_id)))
+                await writer.drain()
+                while True:
+                    msg = p.decode(await asyncio.wait_for(reader.readline(), timeout=3))
+                    if msg.get("id") == req_id:
+                        return msg
+
+            def adopt_failed(run_id: str):
+                self.session.adopted_run = run_id
+                self.session.run_id = run_id
+                self.session.started = True
+                self.session.status = "failed"
+                return self.session.snapshot()
+
+            self.session.adopt = adopt_failed
+            adopted = await send("adopt", {"run_id": "cockpit-failed-1"}, req_id="r1")
+            self.assertTrue(adopted["ok"], adopted)
+            # Survive multiple poll ticks while client remains connected.
+            await asyncio.sleep(0.15)
+            status = await send("status", req_id="r2")
+            self.assertTrue(status["ok"], status)
+            token = status["result"]["resume"]["token"]
+            self.assertTrue(status["result"]["resume"]["available"])
+            resumed = await send("resume", {"token": token}, req_id="r3")
+            self.assertTrue(resumed["ok"], resumed)
+            self.assertTrue(resumed["result"]["user_only"])
+            self.assertEqual(self.session.status, "running")
+        finally:
+            writer.close()
+
+    async def test_adopted_resumable_failed_run_releases_after_grace_when_unattended(self):
+        self.session.adopted_run = "cockpit-failed-2"
+        self.session.run_id = "cockpit-failed-2"
+        self.session.status = "failed"
+        self.task = asyncio.create_task(self.server.serve())
+        await asyncio.wait_for(self.task, timeout=3)
+        self.task = None
+        self.assertTrue(self.session.closed)
+        self.assertFalse(self.server.socket_path.exists())
+
 
 class TerminalReleaseTests(unittest.IsolatedAsyncioTestCase):
     """A real session releases its durable claim when the host exits."""

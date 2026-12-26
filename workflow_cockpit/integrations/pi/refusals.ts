@@ -19,6 +19,10 @@ export type LifecycleErrorCode =
   | "socket_path_too_long"
   | "ui_required"
   | "run_id_mismatch"
+  | "run_missing"
+  | "run_not_paused"
+  | "run_not_failed"
+  | "resume_unavailable"
   | "capability_missing"
   | "protocol_mismatch"
   | "validation_failed"
@@ -144,6 +148,56 @@ export function socketPathTooLongRefusal(message?: string, details?: Record<stri
     message: message || "The worktree path is too long for a Unix domain socket.",
     action: "Move or clone the worktree to a shorter filesystem path so .workflow-cockpit.sock fits under 104 bytes.",
     details: details ?? null,
+  };
+}
+
+export function runMissingRefusal(runId?: string | null): LifecycleError {
+  return {
+    code: "run_missing",
+    message: runId
+      ? `Run '${runId}' was not found as the active persisted run in this worktree.`
+      : "No persisted workflow run exists in this worktree.",
+    action: "Read cockpit_status to inspect the current run pointer before retrying.",
+    details: { run_id: runId ?? null },
+  };
+}
+
+export function runNotPausedRefusal(runId: string, status: string | null): LifecycleError {
+  const statusLabel = status ?? "unknown";
+  const action =
+    status === "failed"
+      ? "Run /spec-kit-cockpit resume directly as the user to adopt and resume a failed run."
+      : "Only a paused run can be adopted; inspect cockpit_status to review this run.";
+  return {
+    code: "run_not_paused",
+    message: `Run '${runId}' cannot be adopted because its persisted status is '${statusLabel}' (only 'paused' runs can be adopted).`,
+    action,
+    details: { run_id: runId, status: statusLabel },
+  };
+}
+
+export function runNotFailedRefusal(runId: string, status: string | null): LifecycleError {
+  const statusLabel = status ?? "unknown";
+  const action =
+    status === "paused"
+      ? "Run /spec-kit-cockpit adopt or /spec-kit-cockpit decide to continue a paused run."
+      : "Only a failed run can be resumed via /spec-kit-cockpit resume.";
+  return {
+    code: "run_not_failed",
+    message: `Run '${runId}' cannot be resumed because its persisted status is '${statusLabel}' (only 'failed' runs can be resumed).`,
+    action,
+    details: { run_id: runId, status: statusLabel },
+  };
+}
+
+export function resumeUnavailableRefusal(runId: string, reason?: string): LifecycleError {
+  return {
+    code: "resume_unavailable",
+    message: reason
+      ? `Run '${runId}' is not currently resumable: ${reason}`
+      : `Run '${runId}' does not have an available resume token.`,
+    action: "Inspect cockpit_status and resolve the blocker before retrying /spec-kit-cockpit resume.",
+    details: { run_id: runId, reason: reason ?? "" },
   };
 }
 

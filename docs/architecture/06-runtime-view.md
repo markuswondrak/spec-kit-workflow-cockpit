@@ -234,12 +234,17 @@ connected, host-pushed `status_changed`, `gate_open`, and `terminal` events driv
 `"workflow-cockpit-status"` widget and human gate notifications, falling back automatically to
 bounded file-view polling on disconnect; host `gate_open` events for selectable gates also wake
 the agent once per gate token (`pi.sendMessage(..., { triggerTurn: true, ... })`, queued while
-busy) without authorizing autonomous decisions. Lifecycle writes (`cockpit_start`,
-`cockpit_decide`, `cockpit_abort`, and direct `/spec-kit-cockpit` / `alt+c` actions) require
-`ctx.hasUI` and an explicit one-keypress `ctx.ui.confirm` after validating `run_id` and exact
-declared gate options, surfacing structured refusals (`ui_required`, `claim_live_foreign`,
-`run_in_progress`, `undeclared_option`, `stale_token`, `gate_not_open`, `socket_path_too_long`)
-before mutating state. On `session_shutdown`, the extension closes only its client socket so the
+busy) without authorizing autonomous decisions. Lifecycle writes (`cockpit_start`, `cockpit_decide`, `cockpit_abort`, `cockpit_adopt`, and direct
+`/spec-kit-cockpit` / `alt+c` actions) require `ctx.hasUI` and an explicit one-keypress
+`ctx.ui.confirm` after validating `run_id`, claim/status preconditions, and exact declared gate
+options, surfacing structured refusals (`ui_required`, `claim_live_foreign`, `run_in_progress`,
+`undeclared_option`, `stale_token`, `gate_not_open`, `socket_path_too_long`, `run_missing`,
+`run_not_paused`, `run_not_failed`, `resume_unavailable`) before mutating state. Adoption accepts
+only `paused` runs (unclaimed or stale dead-PID claim recovered without signalling) and feeds
+directly into normal gate/abort control; failed-run resume is strictly user-only via
+`/spec-kit-cockpit resume` (never an agent tool), confirming that restarting discards failure
+evidence before adopting (when needed) and submitting host `op: "resume"` with the fresh
+`status.resume.token`. On `session_shutdown`, the extension closes only its client socket so the
 detached host keeps owning any active step
 ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
 

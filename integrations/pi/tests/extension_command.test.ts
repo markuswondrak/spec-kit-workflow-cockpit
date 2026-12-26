@@ -298,6 +298,7 @@ test("Pi 1.3.x discovers and loads installed plain .ts extension from .pi/extens
       [...ext.tools.keys()].sort(),
       [
         "cockpit_abort",
+        "cockpit_adopt",
         "cockpit_decide",
         "cockpit_feature_files",
         "cockpit_gate",
@@ -306,7 +307,12 @@ test("Pi 1.3.x discovers and loads installed plain .ts extension from .pi/extens
         "cockpit_status",
       ],
     );
-    assert.equal(ext.tools.has("cockpit_adopt"), false);
+    assert.equal(ext.tools.size, 8);
+    assert.equal(
+      [...ext.tools.keys()].some((name) => name.includes("resume")),
+      false,
+      "resume must remain strictly user-only (no agent tool)",
+    );
     assert.deepEqual([...ext.commands.keys()], ["spec-kit-cockpit"]);
     assert.equal(ext.shortcuts.has("alt+c"), true);
     assert.equal(ext.handlers.has("session_start"), true);

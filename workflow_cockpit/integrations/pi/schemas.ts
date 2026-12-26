@@ -203,6 +203,16 @@ export const AbortParamsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const AdoptParamsSchema = Type.Object(
+  {
+    run_id: Type.String({
+      minLength: 1,
+      description: "Explicit run_id of the paused persisted run to adopt into the Cockpit host.",
+    }),
+  },
+  { additionalProperties: false },
+);
+
 export const StartOutputSchema = Type.Object({
   view: Type.Literal("owner"),
   ok: Type.Boolean(),
@@ -235,6 +245,14 @@ export const AbortOutputSchema = Type.Object({
   abort: Type.Union([AbortInfoSchema, Type.Null()]),
 });
 
+export const AdoptOutputSchema = Type.Object({
+  view: Type.Literal("owner"),
+  ok: Type.Boolean(),
+  cancelled: Type.Boolean(),
+  run_id: Type.String(),
+  run: Type.Union([HostRunSummarySchema, Type.Null()]),
+});
+
 export type EmptyParams = Static<typeof EmptyParamsSchema>;
 export type ReadFeatureFileParams = Static<typeof ReadFeatureFileParamsSchema>;
 export type StatusOutput = Static<typeof StatusOutputSchema>;
@@ -245,6 +263,8 @@ export type ReadFeatureFileOutput = Static<typeof ReadFeatureFileOutputSchema>;
 export type StartParams = Static<typeof StartParamsSchema>;
 export type DecideParams = Static<typeof DecideParamsSchema>;
 export type AbortParams = Static<typeof AbortParamsSchema>;
+export type AdoptParams = Static<typeof AdoptParamsSchema>;
 export type StartOutput = Static<typeof StartOutputSchema>;
 export type DecideOutput = Static<typeof DecideOutputSchema>;
 export type AbortOutput = Static<typeof AbortOutputSchema>;
+export type AdoptOutput = Static<typeof AdoptOutputSchema>;

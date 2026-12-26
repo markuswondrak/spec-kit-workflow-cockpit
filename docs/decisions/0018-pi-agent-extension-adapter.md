@@ -73,11 +73,13 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   handling `host_already_running` by connecting to the live host; it never spawns `specify` and
   never signals a PID. On `session_shutdown`, it closes only the client socket and never stops or
   aborts the host, preserving ADR-0016's run-scoped lifetime so in-flight steps continue running.
-- **Confirmed lifecycle tools (`cockpit_start`, `cockpit_decide`, `cockpit_abort`).** Three
-  write-side tools (`readOnlyHint: false`, TypeBox `parameters`, `outputSchema`,
+- **Confirmed lifecycle tools (`cockpit_start`, `cockpit_decide`, `cockpit_abort`, `cockpit_adopt`).**
+  Four write-side tools (`readOnlyHint: false`, TypeBox `parameters`, `outputSchema`,
   `structuredContent`, `renderCall`/`renderResult`, `view: "owner"`) route lifecycle writes
-  through the headless host behind mandatory UI confirmation:
-  - When `!ctx.hasUI` (JSON or print modes), all three refuse immediately with structured error
+  through the headless host behind mandatory UI confirmation—bringing the adapter's registered
+  Pi tool surface to exactly eight tools (four read + four write), with **no** agent tool for
+  failed-run resume:
+  - When `!ctx.hasUI` (JSON or print modes), all four refuse immediately with structured error
     code `ui_required` before spawning a host or mutating state; missing Pi UI capabilities
     (`confirm`, `select`) return structured errors via feature detection rather than crashing.
   - `cockpit_start` (`{ workflow_id, values? }`) validates the workflow and inputs via host
@@ -93,18 +95,43 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   - `cockpit_abort` (`{ run_id }`) validates `run_id` against the host-owned non-terminal run,
     shows a one-keypress `ctx.ui.confirm` naming `run_id`, workflow, and step, and calls host
     `op: "abort"` only on confirm.
-  Run handover (`cockpit_adopt` and user-only `resume`) is intentionally excluded from this core
-  lifecycle slice and reserved for the next stacked slice (#40).
-- **Direct `/spec-kit-cockpit` actions and `alt+c` shortcut.** A direct `/spec-kit-cockpit` slash
-  command (command name `spec-kit-cockpit`, also reachable via the `alt+c` shortcut registered
-  with `pi.registerShortcut` when `ctx.hasUI`) renders run status, current step, the full
-  formatted process graph, open gate with exact declared options, and any `conditions` outside the
-  model loop, refreshes the status widget immediately, and in UI modes offers direct user-driven
-  actions via `ctx.ui.select` and `ctx.ui.confirm`: decide an open gate (selecting from exact
-  declared `gate.options` only plus confirm -> host `op: "decide"` with a fresh token), start a
-  workflow (pick an enabled workflow from `list`, gather/validate inputs, confirm -> host
-  `op: "start"`), abort an active run (confirm -> host `op: "abort"`), or view status and the full
-  graph. (`adopt` and `resume` remain reserved for #40.)
+  - `cockpit_adopt` (`{ run_id }`, [ADR 0010](0010-adopt-paused-runs.md)) pre-validates against
+    latest persisted file-view and claim state: it accepts only `paused` runs with
+    `owner: "none"` or `owner: "stale"` (recovering a stale dead-PID claim via host `op: "adopt"`
+    without signalling any PID) and refuses missing runs (`run_missing`), non-paused runs
+    (`run_not_paused`, directing `failed` runs to `/spec-kit-cockpit resume`), and live foreign
+    claims (`claim_live_foreign`). It shows a one-keypress `ctx.ui.confirm` naming `run_id`,
+    workflow, current step/gate, and any stale-claim recovery note; cancel returns `{ ok: false,
+    cancelled: true }` with zero host writes, while confirm connects/spawns the host on demand,
+    calls host `op: "adopt"` with `{ run_id }`, and refreshes widget/events so the adopted run
+    continues cleanly with `cockpit_decide`, `cockpit_abort`, and `/spec-kit-cockpit`.
+- **Direct `/spec-kit-cockpit` actions, `alt+c` shortcut, and user-only failed-run resume.** A
+  direct `/spec-kit-cockpit` slash command (command name `spec-kit-cockpit`, also reachable via
+  the `alt+c` shortcut registered with `pi.registerShortcut` when `ctx.hasUI`) renders run status,
+  current step, the full formatted process graph, open gate with exact declared options, and any
+  `conditions` outside the model loop, refreshes the status widget immediately, and in UI modes
+  offers direct user-driven actions via `ctx.ui.select` and `ctx.ui.confirm`:
+  - Decide an open gate (selecting from exact declared `gate.options` only plus confirm -> host
+    `op: "decide"` with a fresh token).
+  - Start a workflow (pick an enabled workflow from `list`, gather/validate inputs, confirm ->
+    host `op: "start"`).
+  - Abort an active run (confirm -> host `op: "abort"`).
+  - Adopt a paused run (`/spec-kit-cockpit adopt [run_id]`, defaulting to the current pointer's
+    `run_id` when omitted, and offered in the interactive menu when an adoptable paused run
+    exists), applying the same ADR-0010 pre-validation, stale-claim recovery, and one-keypress
+    confirmation as `cockpit_adopt`.
+  - **Resume a failed run (strictly user-only, [ADR 0014](0014-resume-failed-runs.md)):** exposed
+    exclusively through `/spec-kit-cockpit resume [run_id]` and the interactive menu when a failed
+    run exists—never as an agent tool. It pre-validates before any host mutation (refusing
+    `!ctx.hasUI` with `ui_required`, `run_missing`, `run_not_failed`, and `claim_live_foreign`),
+    then shows an explicit one-keypress `ctx.ui.confirm` naming `run_id`, workflow, failing step
+    if known, and warning that restarting the failed step discards failure evidence. Cancelling
+    performs zero host spawn, zero adopt, zero resume, and zero writes. Only after confirmation
+    does it connect to the host, call host `op: "adopt"` (`{ run_id }`) if the host does not yet
+    own the run, re-read `status.resume`, verify `status.resume.available` and
+    `status.resume.token` (refusing cleanly with `resume_unavailable` and `status.resume.reason`
+    when unavailable), and submit host `op: "resume"` with `{ token: status.resume.token }`.
+  - View status and the full process graph (read-only).
 - **Inline status widget and width-aware degradation.** Instead of a modal overlay, the adapter
   renders the Python `GraphProjector` projection (`envelope.projection`: `nodes`, `states`,
   `current_node_id`, `current_node_key`, `next_node_id`) inline via
@@ -142,11 +169,12 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   declared options and explicitly instructs the agent to ask the user and call `cockpit_decide`
   only after the user states their verdict, never deciding autonomously.
 - **Actionable refusal copy.** Tools and `/spec-kit-cockpit` surface clear structured codes and
-  remediation guidance for ownership and lifecycle refusals: `claim_live_foreign` (including when
-  the file view reports `owner: "live_foreign"` with no host socket, explaining that another live
-  Cockpit surface such as the TUI owns `<run_id>` and instructing the user to switch to it or
-  close it once paused to adopt), `run_in_progress`, `host_already_running`, `undeclared_option`,
-  `stale_token`, `gate_not_open`, `socket_path_too_long`, `ui_required`, and run-id mismatch.
+  remediation guidance for ownership, lifecycle, and handover refusals: `claim_live_foreign`
+  (including when the file view reports `owner: "live_foreign"` with no host socket, explaining
+  that another live Cockpit surface such as the TUI owns `<run_id>` and instructing the user to
+  switch to it or close it once paused to adopt), `run_in_progress`, `host_already_running`,
+  `undeclared_option`, `stale_token`, `gate_not_open`, `socket_path_too_long`, `ui_required`,
+  `run_missing`, `run_not_paused`, `run_not_failed`, `resume_unavailable`, and run-id mismatch.
 - **Feature detection, CI typecheck, and opt-in real-Pi contract tests.** The extension probes
   optional Pi UI capabilities (`ctx.ui?.setWidget`, `ctx.ui?.confirm`, `ctx.ui?.select`,
   `ctx.ui?.notify`, etc.) at runtime and returns a structured capability error when one is absent;
@@ -155,10 +183,10 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, and `typebox` in
   `peerDependencies` as `"*"` (nothing bundled) and pinning `@earendil-works/pi-coding-agent`
   `1.3.x` in `devDependencies` for CI `tsc --noEmit` and TypeScript unit tests in a dedicated CI
-  job. End-to-end real-Pi verification lives in `tests/contract/test_real_pi.py` and
-  `tests/contract/test_real_pi_lifecycle.py` (sharing harness helpers in
-  `tests/contract/pi_support.py`), gated on `WORKFLOW_COCKPIT_REAL_PI` (mirroring
-  `WORKFLOW_COCKPIT_REAL_SPECIFY`) and skipping cleanly when unset.
+  job. End-to-end real-Pi verification lives in `tests/contract/test_real_pi.py`,
+  `tests/contract/test_real_pi_lifecycle.py`, and `tests/contract/test_real_pi_handover.py`
+  (sharing harness helpers in `tests/contract/pi_support.py`), gated on `WORKFLOW_COCKPIT_REAL_PI`
+  (mirroring `WORKFLOW_COCKPIT_REAL_SPECIFY`) and skipping cleanly when unset.
 - **Rebind-per-session lifecycle and mode guards.** Session state binds on `session_start`
   (which Pi 1.3.x fires for `"startup"`, `"reload"`, `"new"`, `"resume"`, and `"fork"`, silently
   reattaching to any live `.workflow-cockpit.sock`, or lazily on first use) and releases
@@ -192,9 +220,13 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   process graph on demand.
 - Closing or reloading Pi mid-run leaves the detached headless host running, and reopening Pi
   silently reattaches to `.workflow-cockpit.sock` without losing in-flight workflow steps.
-- No workflow start, gate decision, or abort reaches the engine without an explicit user
-  confirmation dialog (`ctx.ui.confirm`), preventing autonomous agent gate decisions and keeping
-  non-UI modes strictly read-only.
+- No workflow start, gate decision, abort, adoption, or failed-run resume reaches the engine
+  without an explicit user confirmation dialog (`ctx.ui.confirm`), preventing autonomous agent
+  gate decisions and keeping non-UI modes strictly read-only.
+- Paused runs released by another Cockpit surface (or left with a stale dead-PID claim) hand over
+  cleanly to Pi through `cockpit_adopt` or `/spec-kit-cockpit adopt` without signalling any PID,
+  while failed-run resume stays strictly user-initiated under `/spec-kit-cockpit resume` (never an
+  agent tool) so failure evidence is never discarded without direct human consent.
 - Because `jiti` executes the packaged `.ts` files without `node_modules`, runtime imports in
   `workflow_cockpit/integrations/pi/` must stay restricted to Node built-ins and Pi's host-provided
   peer packages (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `typebox`).
@@ -232,6 +264,10 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   Undermines human gate authority and operational certainty; every lifecycle write tool refuses
   with `ui_required` when `!ctx.hasUI` and requires one-keypress user confirmation before
   submitting to the host.
+- **Exposing failed-run `resume` as an agent tool.** Restarting a failed step discards failure
+  evidence and re-executes step side effects; keeping resume strictly user-only via
+  `/spec-kit-cockpit resume` ensures direct human initiation and explicit confirmation before any
+  host `op: "adopt"` or `op: "resume"` call.
 - **Capturing `ctx` across sessions or events.** Retains stale UI/session references across
   reloads, session switches, or mode changes; rebinding per session and using each invocation's
   `ctx` keeps lifecycle cleanup and mode guards accurate.
