@@ -88,8 +88,11 @@ changes only through `specify workflow resume`. The headless host adds one artif
   `cockpit-run-context` into `.agents/skills/cockpit-run-context/SKILL.md` as `user_editable`.
   Inside Pi, the adapter exposes four read-only, view-labeled (`"file"`) tools (`cockpit_status`,
   `cockpit_gate`, `cockpit_feature_files`, `cockpit_read_feature_file`) backed by
-  `workflow-cockpit context --json` plus the direct `/spec-kit-cockpit` command outside the model
-  loop, without spawning `specify` or signalling processes
+  `workflow-cockpit context --json`, the direct `/spec-kit-cockpit` command (including the full
+  formatted process graph) outside the model loop, and—in UI modes only—an inline width-aware
+  `"workflow-cockpit-status"` widget driven by bounded non-overlapping polling over Python
+  `GraphProjector` output plus deduplicated human-facing gate-open notifications, without spawning
+  `specify` or signalling processes
   ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
 - **Adoption, inspection, and deletion:** the launch screen lists bounded, read-only run descriptors.
   An adoptable `paused` run can be claimed and decided and an adoptable `failed` run claimed and

@@ -238,7 +238,7 @@ if template.name == "opencode":   # NO: behavior must not branch on the active t
 | Run discovery, ownership claims, launch-copy parsing, adoption binding (no TUI, no engine internals) | Unit tests (`tests/unit/`) |
 | Screens, focus, modes, confirmation, outcomes, styling | Textual `App.run_test()` (`tests/textual/`) |
 | Executable/project/run identity, lifecycle, output, gate submission, cleanup, signals, opt-in real-`specify` and real-Pi harnesses | Contract and PTY integration (`tests/contract/`, `tests/pty/`) |
-| Pi extension adapter typecheck (`tsc --noEmit` against pinned `1.3.x` types), read surface, feature detection, self-update, session lifecycle | TypeScript unit tests (`integrations/pi/tests/`) |
+| Pi extension adapter typecheck (`tsc --noEmit` against pinned `1.3.x` types), read surface, status widget, bounded polling, gate-open notify dedupe, feature detection, self-update, session lifecycle | TypeScript unit tests (`integrations/pi/tests/`) |
 | Documentation structure, links, format, budget, ADRs | `tests/docs/` |
 
 Because services have no Textual imports, most behavior is testable without a running app. The

@@ -14,7 +14,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
-import { VIEW_FILE, summarizeProjection } from "./envelope.ts";
+import { VIEW_FILE, summarizeProjection, type ReadEnvelope } from "./envelope.ts";
 import { enrichFeatureFileEntries, toFileUri } from "./links.ts";
 import {
   readFileView,
@@ -54,6 +54,8 @@ export type ReadToolsConfig = {
   timeoutMs?: number;
   installTimeoutMs?: number;
   maxBufferBytes?: number;
+  /** Optional callback to refresh UI status widget & gate notifications immediately. */
+  onEnvelopeRead?: (envelope: ReadEnvelope, ctx: ExtensionToolContext) => void;
 };
 
 const READ_ONLY_ANNOTATIONS: ToolAnnotations = {
@@ -143,6 +145,7 @@ export function createCockpitStatusTool(
         return errorResult(name, result.error);
       }
       const { envelope } = result;
+      config.onEnvelopeRead?.(envelope, ctx);
       const payload: StatusOutput = {
         view: VIEW_FILE,
         schema_version: envelope.schema_version,
@@ -187,6 +190,7 @@ export function createCockpitGateTool(
         return errorResult(name, result.error);
       }
       const { envelope } = result;
+      config.onEnvelopeRead?.(envelope, ctx);
       const payload: GateOutput = {
         view: VIEW_FILE,
         schema_version: envelope.schema_version,
@@ -242,6 +246,7 @@ export function createCockpitFeatureFilesTool(
         return errorResult(name, result.error);
       }
       const { envelope } = result;
+      config.onEnvelopeRead?.(envelope, ctx);
       const payload: FeatureFilesOutput = {
         view: VIEW_FILE,
         schema_version: envelope.schema_version,
@@ -285,6 +290,7 @@ export function createCockpitReadFeatureFileTool(
         return errorResult(name, result.error);
       }
       const { envelope } = result;
+      config.onEnvelopeRead?.(envelope, ctx);
       if (envelope.file === null) {
         return errorResult(name, {
           code: "malformed_envelope",
