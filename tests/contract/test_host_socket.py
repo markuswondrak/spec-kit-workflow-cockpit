@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests.fakes import FakeGit, FakeReviewService, FakeSession, FakeSupervisor
 from tests.fixtures import run_trees as rt
+from tests.resume_support import seed_failed_run
 from tests.support import compatibility_result, write_registry, write_run, write_workflow
 from workflow_cockpit.host import protocol as p
 from workflow_cockpit.host.lifetime import HostLifetime
@@ -314,6 +315,35 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
 
 class TerminalReleaseTests(unittest.IsolatedAsyncioTestCase):
     """A real session releases its durable claim when the host exits."""
+
+    async def test_live_resume_survives_the_previous_attempts_persisted_failure(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        seed_failed_run(root)
+        supervisor = FakeSupervisor()
+        session = CockpitSession(
+            CockpitEnvironment(root, compatibility_result("1.0.6")), engine=EngineRuntime(supervisor=supervisor)
+        )
+        self.addCleanup(session.close)
+        lifetime = HostLifetime(grace_seconds=0)
+        ops = HostOperations(session, project_root=root, lifetime=lifetime, owner_id=session.owner_id)
+        server = HostServer(project_root=root, operations=ops, session=session, lifetime=lifetime)
+        await ops.dispatch("adopt", {"run_id": "cockpit-failed"})
+        status = await ops.dispatch("status")
+        self.assertEqual(status["run"]["status"], "failure")
+        result = await ops.dispatch("resume", {"token": status["resume"]["token"]})
+        self.assertTrue(result["run"]["process_live"])
+        self.assertEqual(result["run"]["engine_status"], "failed")
+        await server._tick()
+        await server._tick()
+        self.assertEqual(lifetime.run_state, "running")
+        self.assertTrue(lifetime.serving)
+        self.assertEqual(supervisor.abort_calls, 0)
+        write_run(root, "cockpit-failed", status="completed")
+        supervisor.finish()
+        await server._tick()
+        self.assertEqual(lifetime.state, "exited")
 
     async def test_validation_and_racing_start_preserve_the_unpublished_run(self):
         tmp = tempfile.TemporaryDirectory()

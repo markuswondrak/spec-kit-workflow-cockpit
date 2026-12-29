@@ -122,7 +122,8 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
     confirmation as `cockpit_adopt`.
   - **Resume a failed run (strictly user-only, [ADR 0014](0014-resume-failed-runs.md)):** exposed
     exclusively through `/spec-kit-cockpit resume [run_id]` and the interactive menu when a failed
-    run exists—never as an agent tool. It pre-validates before any host mutation (refusing
+    run exists—never as an agent tool. For a host-owned failure the menu requires an available
+    resume token and does not offer Abort. It pre-validates before any host mutation (refusing
     `!ctx.hasUI` with `ui_required`, `run_missing`, `run_not_failed`, and `claim_live_foreign`),
     then shows an explicit one-keypress `ctx.ui.confirm` naming `run_id`, workflow, failing step
     if known, and warning that restarting the failed step discards failure evidence. Cancelling

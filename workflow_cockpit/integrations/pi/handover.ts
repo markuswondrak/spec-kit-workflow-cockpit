@@ -31,6 +31,7 @@ import {
   type HostRunSummary,
   type HostStatusResult,
 } from "./host_client.ts";
+import { hostRunStatus } from "./host_protocol.ts";
 import type { CockpitStatusController } from "./poller.ts";
 import { readFileView, type CommandRunner } from "./reader.ts";
 import {
@@ -226,7 +227,7 @@ function resolveHandoverRun(
     ok: true,
     run: {
       runId,
-      status: matchesEnv ? envRun.status : hostRun?.status ?? null,
+      status: matchesEnv ? envRun.status : hostRun ? hostRunStatus(hostRun) : null,
       workflow:
         (matchesEnv ? envRun.workflow_id : null) ?? hostRun?.workflow_id ?? hostRun?.workflow_name ?? "unknown",
       staleClaim: matchesEnv && envRun.owner === "stale",

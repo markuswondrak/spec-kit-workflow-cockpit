@@ -45,7 +45,7 @@ function hostRun(status: string, adopted = true) {
     run_id: "cockpit-20261225-001",
     workflow_id: "demo",
     workflow_name: "Demo Flow",
-    status,
+    status: status === "failed" ? "failure" : status,
     engine_status: status,
     current_step_id: status === "failed" ? "implement" : "review-release:approval",
     branch: "feat/40-handover",
@@ -179,7 +179,7 @@ test("cockpit_adopt handles stale claim recovery, cancel without writes, confirm
             on_reject: "retry",
             scope_path: ["review-release"],
             token: "tok-after-adopt",
-            ledger: { state: "ready", acknowledged: false, reason: "", reason_kind: "" },
+            ledger: { state: "ready", acknowledged: "", reason: "", reason_kind: "" },
             selectable: true,
             blocked: false,
           },
@@ -266,7 +266,7 @@ test("/spec-kit-cockpit resume is user-only, warns about discarding failure evid
         result: {
           host: { state: "serving" },
           claim: hostOwned ? "owned" : "none",
-          run: hostOwned ? hostRun("failed", true) : null,
+          run: hostOwned ? { ...hostRun(resumedWithToken ? "running" : "failed"), engine_status: "failed" } : null,
           resume: hostOwned
             ? {
                 available: resumeAvailable,
@@ -306,6 +306,7 @@ test("/spec-kit-cockpit resume is user-only, warns about discarding failure evid
     createWorkflowCockpitExtension({ runner, disableAutoPoll: true })(harness.api);
 
     const confirmDialogs: Array<{ title: string; message: string }> = [];
+    let actions: string[] = [];
     const notifications: Array<{ message: string; type?: string }> = [];
     let confirmAnswer = false;
     const { ctx } = createMockContext({
@@ -315,6 +316,10 @@ test("/spec-kit-cockpit resume is user-only, warns about discarding failure evid
       ui: {
         notify: (message: string, type?: string) => notifications.push({ message, type }),
         setWidget: () => {},
+        select: async (_title: string, options: string[]) => {
+          actions = options;
+          return undefined;
+        },
         confirm: async (title: string, message: string) => {
           confirmDialogs.push({ title, message });
           return confirmAnswer;
@@ -353,15 +358,24 @@ test("/spec-kit-cockpit resume is user-only, warns about discarding failure evid
     assert.equal(resumedWithToken, null);
     assert.match(notifications.at(-1)!.message, /resume_unavailable/);
     assert.match(notifications.at(-1)!.message, /Workflow is disabled in registry/);
+    envToReturn = failedEnvelope("live_foreign");
+    await harness.commands.get("spec-kit-cockpit")!.handler("menu", ctx);
+    assert.ok(!actions.includes("Resume failed run") && !actions.includes("Abort run"));
 
     // Available resume token on already-owned failed run skips redundant adopt and calls host op:"resume"!
     resumeAvailable = true;
+    await harness.commands.get("spec-kit-cockpit")!.handler("menu", ctx);
+    assert.ok(actions.includes("Resume failed run"));
+    assert.ok(!actions.includes("Abort run"));
     await harness.commands.get("spec-kit-cockpit")!.handler("resume", ctx);
     assert.equal(adoptCount, 1);
     assert.equal(resumedWithToken, "tok-resume-42");
     assert.equal(host.requests.some((r) => r.op === "resume"), true);
     assert.equal(host.requests.some((r) => r.op === "resume_failed"), false);
     assert.match(notifications.at(-1)!.message, /Resumed failed run/);
+    await harness.commands.get("spec-kit-cockpit")!.handler("menu", ctx);
+    assert.ok(actions.includes("Abort run"));
+    assert.ok(!actions.includes("Resume failed run"));
 
     await harness.handlers.get("session_shutdown")![0]!({ type: "session_shutdown", reason: "quit" }, ctx);
   } finally {

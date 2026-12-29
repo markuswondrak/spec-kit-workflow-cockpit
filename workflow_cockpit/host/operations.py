@@ -89,6 +89,13 @@ class HostOperations:
         self._clock = clock
         self._lock = asyncio.Lock()
 
+    async def poll_snapshot(self) -> tuple[Any, bool]:
+        """Capture the snapshot and its resume eligibility before a resume can consume it."""
+        async with self._lock:
+            snapshot = await asyncio.to_thread(self.session.snapshot)
+            decision = self.session.resume_decision() if snapshot.adopted else None
+            return snapshot, bool(decision and decision.available)
+
     async def dispatch(self, op: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Run one operation; mutating operations serialise on one lock."""
         if op not in p.OPERATIONS:

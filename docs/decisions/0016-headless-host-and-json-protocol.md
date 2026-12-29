@@ -43,8 +43,9 @@ existing `CockpitSession` and `EngineSupervisor`. It adds no lifecycle logic of 
   of them.
 - **Lifetime.** Run-scoped, evaluated on every event:
   `starting -> serving(run: none|running|paused|terminal) -> releasing -> exited`. The host exits
-  when the run is terminal, or paused at a gate with zero connected clients past a 2 s grace window
-  (so a frontend reload is not raced); it never exits while a step runs. On release it frees the
+  when the run is terminal, except that an adopted failure awaiting resume follows the same
+  2 s unattended grace window as a paused gate. A live resume stays running even while the
+  previous failure is still on disk. On release the host frees the
   claim and, if a verified live process group still exists, runs the same bounded best-effort abort
   the TUI runs (ADR-0006), so no engine process is ever abandoned.
 - **Bind uniqueness.** The host probes the socket before binding: a live host answers and the second
