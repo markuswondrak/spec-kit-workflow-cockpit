@@ -290,6 +290,14 @@ test("renderWidgetLines degrades cleanly across wide, medium, and narrow widths 
   }
 });
 
+test("multiline gate messages occupy one width-clamped terminal row", () => {
+  const env = composedPausedGateEnvelope();
+  const gate = { ...env.gate!, message: `Review files\r\nProceed?\n${"x".repeat(100)}` };
+  const lines = renderWidgetLines({ ...env, gate }, WIDE_MIN_WIDTH);
+  assert.ok(lines.some((line) => line.includes("Review files Proceed?")));
+  assert.ok(lines.every((line) => !/[\r\n]/.test(line) && visibleWidth(line) <= WIDE_MIN_WIDTH));
+});
+
 test("shouldClearWidget clears clean no-run state but surfaces pointer disagreement and conditions", () => {
   const empty = noRunEnvelope();
   assert.equal(shouldClearWidget(empty), true);

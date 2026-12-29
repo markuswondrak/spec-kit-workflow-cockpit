@@ -99,7 +99,7 @@ function bold(theme: Theme | undefined, text: string): string {
 }
 
 function clampLine(line: string, width: number): string {
-  return truncateWithOsc8(line, width, "…");
+  return truncateWithOsc8(line.replace(/[\r\n]+/g, " "), width, "…");
 }
 
 /**
