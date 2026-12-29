@@ -290,21 +290,28 @@ class HostServer:
                 continue
 
     async def _tick(self) -> None:
-        snapshot = await asyncio.to_thread(self.session.snapshot)
-        for name, data in self._events_for(self._last_snapshot, snapshot):
-            await self._broadcast(name, data)
-        self._last_snapshot = snapshot
+        snapshot, resumable = await self.operations.poll_snapshot()
         # A session with no run yet reports an "initializing" placeholder status;
         # lifetime must see that as "no run", not as a running step.
         run_id = getattr(snapshot, "run_id", "") or ""
         status = getattr(snapshot, "status", None)
-        if not getattr(snapshot, "terminal", False):
-            status = getattr(snapshot, "engine_status", None) or status
+        if snapshot.process_live and snapshot.engine_status == "failed":
+            # The resumed process may not have replaced the previous attempt's failure yet.
+            status = "running"
+        elif resumable:
+            # An adopted failed run that can still be resumed stays alive while a
+            # client is connected and releases after the grace window if unattended.
+            status = "paused"
+        elif not snapshot.terminal:
+            status = snapshot.engine_status or status
         state = self.lifetime.observe(
             run_status=status if run_id else None,
             clients=len(self._clients),
             now=self._clock(),
         )
+        for name, data in self._events_for(self._last_snapshot, snapshot):
+            await self._broadcast(name, data)
+        self._last_snapshot = snapshot
         if state == "releasing":
             await self._release(snapshot)
 

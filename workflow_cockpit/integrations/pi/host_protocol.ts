@@ -44,6 +44,16 @@ export type HostRunSummary = {
   read_only: boolean;
 };
 
+/** Compare session outcomes with the persisted status vocabulary, not a previous attempt's engine_status. */
+export function hostRunStatus(run: HostRunSummary): string {
+  switch (run.status) {
+    case "success": return "completed";
+    case "failure": return "failed";
+    case "abort": return "aborted";
+    default: return run.status;
+  }
+}
+
 export type HostGateLedger = {
   state: string;
   acknowledged: string;
@@ -64,12 +74,26 @@ export type HostGatePayload = {
   blocked: boolean;
 };
 
+export type HostResumeAffordance = {
+  available: boolean;
+  reason: string;
+  step_id: string | null;
+  step_label: string;
+  token: string | null;
+};
+
 export type HostStatusResult = {
   host: Record<string, unknown>;
   claim: string;
   run: HostRunSummary | null;
-  resume: Record<string, unknown> | null;
+  resume: HostResumeAffordance | null;
   user_only: boolean;
+};
+
+export type HostResumeResult = {
+  run: HostRunSummary | null;
+  user_only: boolean;
+  reason: string;
 };
 
 export type HostAbortResult = {

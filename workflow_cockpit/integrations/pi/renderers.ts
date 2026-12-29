@@ -29,6 +29,8 @@ import type { LifecycleError } from "./refusals.ts";
 import type {
   AbortParams,
   AbortParamsSchema,
+  AdoptParams,
+  AdoptParamsSchema,
   DecideParams,
   DecideParamsSchema,
   EmptyParams,
@@ -409,5 +411,12 @@ export function createAbortToolRenderers() {
   return createToolRenderers<typeof AbortParamsSchema>((args: AbortParams, theme) => {
     const run = typeof args?.run_id === "string" && args.run_id ? args.run_id : "(run)";
     return `${theme.fg("toolTitle", theme.bold("cockpit_abort"))} ${theme.fg("warning", run)} ${theme.fg("muted", "[owner view]")}`;
+  });
+}
+
+export function createAdoptToolRenderers() {
+  return createToolRenderers<typeof AdoptParamsSchema>((args: AdoptParams, theme) => {
+    const run = typeof args?.run_id === "string" && args.run_id ? args.run_id : "(run)";
+    return `${theme.fg("toolTitle", theme.bold("cockpit_adopt"))} ${theme.fg("accent", run)} ${theme.fg("muted", "[owner view]")}`;
   });
 }

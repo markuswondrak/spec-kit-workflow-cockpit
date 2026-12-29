@@ -36,8 +36,8 @@ WIDGET_KEY = "workflow-cockpit-status"
 EXPECTED_READ_TOOLS = frozenset(
     {"cockpit_status", "cockpit_gate", "cockpit_feature_files", "cockpit_read_feature_file"}
 )
-EXPECTED_LIFECYCLE_TOOLS = frozenset({"cockpit_start", "cockpit_decide", "cockpit_abort"})
-DEFERRED_HANDOVER_TOOLS = frozenset({"cockpit_adopt", "cockpit_resume"})
+EXPECTED_LIFECYCLE_TOOLS = frozenset({"cockpit_start", "cockpit_decide", "cockpit_abort", "cockpit_adopt"})
+FORBIDDEN_AGENT_TOOLS = frozenset({"cockpit_resume", "cockpit_resume_failed", "resume", "resume_failed"})
 PI_BASE_FLAGS = ("--no-session", "--approve", "--offline", "--no-mcp")
 
 _INTERACTIVE_UI_METHODS = frozenset({"select", "confirm", "input", "editor"})
@@ -409,3 +409,55 @@ class RealPiTestCase(unittest.TestCase):
     def _seed_foreign_live_claim(self, run_id: str, *, owner_id: str = "foreign-tui-owner") -> None:
         store = RunClaimStore(self.root)
         store.acquire(run_id, current_claim(run_id, owner_id, pid=os.getpid(), branch="master"))
+
+    def _seed_stale_claim(self, run_id: str, *, owner_id: str = "crashed-tui-owner") -> None:
+        from workflow_cockpit.services.run_claim import ClaimState, OwnershipClaim
+
+        dead = subprocess.run([sys.executable, "-c", "pass"], check=True)
+        claim = OwnershipClaim(
+            run_id=run_id,
+            owner_id=owner_id,
+            host=os.uname().nodename if hasattr(os, "uname") else "localhost",
+            pid=dead.pid if hasattr(dead, "pid") else 999999999,
+            pgid=999999999,
+            process_start="0",
+            created_at="2026-09-13T00:00:00+00:00",
+            branch="master",
+        )
+        store = RunClaimStore(self.root)
+        store.acquire(run_id, claim)
+        self.assertEqual(store.claim_state(run_id, None), ClaimState.STALE)
+
+    def _seed_failed_run(self, run_id: str = "cockpit-pi-failed") -> None:
+        self._seed_paused_gate_run(run_id)
+        run_dir = self.root / ".specify" / "workflows" / "runs" / run_id
+        state = {
+            "run_id": run_id,
+            "workflow_id": "demo",
+            "status": "failed",
+            "current_step_index": 0,
+            "current_step_id": "prepare",
+            "step_results": {"prepare": {"status": "failed", "error": "prepare exited with status 1"}},
+            "error": "step prepare failed",
+            "updated_at": "2026-09-13T00:00:05+00:00",
+        }
+        (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    def _seed_completed_run(self, run_id: str = "cockpit-pi-done") -> None:
+        self._seed_paused_gate_run(run_id)
+        run_dir = self.root / ".specify" / "workflows" / "runs" / run_id
+        state = {
+            "run_id": run_id,
+            "workflow_id": "demo",
+            "status": "completed",
+            "current_step_index": 2,
+            "current_step_id": "finish",
+            "step_results": {
+                "prepare": {"status": "completed"},
+                "review": {"status": "completed"},
+                "finish": {"status": "completed"},
+            },
+            "error": None,
+            "updated_at": "2026-09-13T00:00:06+00:00",
+        }
+        (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")

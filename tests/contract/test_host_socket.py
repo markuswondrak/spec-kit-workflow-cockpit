@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests.fakes import FakeGit, FakeReviewService, FakeSession, FakeSupervisor
 from tests.fixtures import run_trees as rt
+from tests.resume_support import seed_failed_run
 from tests.support import compatibility_result, write_registry, write_run, write_workflow
 from workflow_cockpit.host import protocol as p
 from workflow_cockpit.host.lifetime import HostLifetime
@@ -264,9 +265,85 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.closed)
         self.assertFalse(self.server.socket_path.exists())
 
+    async def test_adopted_resumable_failed_run_stays_alive_for_client_resume(self):
+        self.session.run_id = ""
+        self.session.status = "idle"
+        await self.start()
+        reader, writer = await self.connect()
+        try:
+            async def send(op: str, args: dict | None = None, *, req_id: str) -> dict:
+                writer.write(p.encode(p.request(op, args, id=req_id)))
+                await writer.drain()
+                while True:
+                    msg = p.decode(await asyncio.wait_for(reader.readline(), timeout=3))
+                    if msg.get("id") == req_id:
+                        return msg
+
+            def adopt_failed(run_id: str):
+                self.session.adopted_run = run_id
+                self.session.run_id = run_id
+                self.session.started = True
+                self.session.status = "failed"
+                return self.session.snapshot()
+
+            self.session.adopt = adopt_failed
+            adopted = await send("adopt", {"run_id": "cockpit-failed-1"}, req_id="r1")
+            self.assertTrue(adopted["ok"], adopted)
+            # Survive multiple poll ticks while client remains connected.
+            await asyncio.sleep(0.15)
+            status = await send("status", req_id="r2")
+            self.assertTrue(status["ok"], status)
+            token = status["result"]["resume"]["token"]
+            self.assertTrue(status["result"]["resume"]["available"])
+            resumed = await send("resume", {"token": token}, req_id="r3")
+            self.assertTrue(resumed["ok"], resumed)
+            self.assertTrue(resumed["result"]["user_only"])
+            self.assertEqual(self.session.status, "running")
+        finally:
+            writer.close()
+
+    async def test_adopted_resumable_failed_run_releases_after_grace_when_unattended(self):
+        self.session.adopted_run = "cockpit-failed-2"
+        self.session.run_id = "cockpit-failed-2"
+        self.session.status = "failed"
+        self.task = asyncio.create_task(self.server.serve())
+        await asyncio.wait_for(self.task, timeout=3)
+        self.task = None
+        self.assertTrue(self.session.closed)
+        self.assertFalse(self.server.socket_path.exists())
+
 
 class TerminalReleaseTests(unittest.IsolatedAsyncioTestCase):
     """A real session releases its durable claim when the host exits."""
+
+    async def test_live_resume_survives_the_previous_attempts_persisted_failure(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        seed_failed_run(root)
+        supervisor = FakeSupervisor()
+        session = CockpitSession(
+            CockpitEnvironment(root, compatibility_result("1.0.6")), engine=EngineRuntime(supervisor=supervisor)
+        )
+        self.addCleanup(session.close)
+        lifetime = HostLifetime(grace_seconds=0)
+        ops = HostOperations(session, project_root=root, lifetime=lifetime, owner_id=session.owner_id)
+        server = HostServer(project_root=root, operations=ops, session=session, lifetime=lifetime)
+        await ops.dispatch("adopt", {"run_id": "cockpit-failed"})
+        status = await ops.dispatch("status")
+        self.assertEqual(status["run"]["status"], "failure")
+        result = await ops.dispatch("resume", {"token": status["resume"]["token"]})
+        self.assertTrue(result["run"]["process_live"])
+        self.assertEqual(result["run"]["engine_status"], "failed")
+        await server._tick()
+        await server._tick()
+        self.assertEqual(lifetime.run_state, "running")
+        self.assertTrue(lifetime.serving)
+        self.assertEqual(supervisor.abort_calls, 0)
+        write_run(root, "cockpit-failed", status="completed")
+        supervisor.finish()
+        await server._tick()
+        self.assertEqual(lifetime.state, "exited")
 
     async def test_validation_and_racing_start_preserve_the_unpublished_run(self):
         tmp = tempfile.TemporaryDirectory()

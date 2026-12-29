@@ -17,6 +17,7 @@ import type {
 import type { TSchema } from "typebox";
 import { hasDialogUI, requireCapability, safeConfirm } from "./capabilities.ts";
 import { VIEW_OWNER, type CockpitHostClient, type HostRunSummary } from "./host_client.ts";
+import { hostRunStatus } from "./host_protocol.ts";
 import { readFileView, type CommandRunner } from "./reader.ts";
 import {
   capabilityMissingRefusal,
@@ -219,7 +220,7 @@ export function createCockpitStartTool(
       if (statusRes.value.claim === "live_foreign" && statusRes.value.run) {
         return refusalResult(name, foreignOwnerRefusal(statusRes.value.run.run_id));
       }
-      if (statusRes.value.run && !TERMINAL_STATUSES.has(statusRes.value.run.status)) {
+      if (statusRes.value.run && !TERMINAL_STATUSES.has(hostRunStatus(statusRes.value.run))) {
         return refusalResult(name, runInProgressRefusal(statusRes.value.run.run_id, statusRes.value.run.status));
       }
 
@@ -363,7 +364,7 @@ export function createCockpitAbortTool(
       const cwd = ctx.cwd || process.cwd();
       const owned = await resolveOwnedRun(cwd, params.run_id, config, signal);
       if (!owned.ok) return refusalResult(name, owned.error);
-      if (TERMINAL_STATUSES.has(owned.run.status)) {
+      if (TERMINAL_STATUSES.has(hostRunStatus(owned.run))) {
         return refusalResult(name, {
           code: "bad_request",
           message: `Run '${params.run_id}' is already terminal (${owned.run.status}).`,

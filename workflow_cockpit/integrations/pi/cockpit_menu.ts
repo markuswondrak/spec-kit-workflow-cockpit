@@ -1,8 +1,7 @@
 /**
  * Direct ``/spec-kit-cockpit`` actions and ``alt+c`` shortcut handler outside
- * the LLM loop (status/graph, decide open gate, start workflow, abort run).
- *
- * Keeps ``adopt`` and ``resume`` out of #39 (reserved for #40).
+ * the LLM loop (status/graph, decide open gate, start workflow, abort run,
+ * adopt paused run, and user-only resume failed run).
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -15,7 +14,9 @@ import {
   safeSelect,
   type SafeNotifyResult,
 } from "./capabilities.ts";
+import { runAdoptFlow, runResumeFlow } from "./handover.ts";
 import type { CockpitHostClient, HostRunSummary } from "./host_client.ts";
+import { hostRunStatus } from "./host_protocol.ts";
 import type { CockpitStatusController } from "./poller.ts";
 import { readFileView, type CommandRunner } from "./reader.ts";
 import {
@@ -36,6 +37,8 @@ const TERMINAL_STATUSES = new Set(["completed", "failed", "aborted"]);
 const ACTION_DECIDE = "Decide gate";
 const ACTION_START = "Start workflow";
 const ACTION_ABORT = "Abort run";
+const ACTION_ADOPT = "Adopt paused run";
+const ACTION_RESUME = "Resume failed run";
 const ACTION_STATUS = "View status & full graph";
 
 export type CommandExecutionReport = {
@@ -255,7 +258,7 @@ async function runStartFlow(
   if (current && status.value.claim === "live_foreign") {
     return void reportRefusal(ctx, foreignOwnerRefusal(current.run_id), opts);
   }
-  if (current && !TERMINAL_STATUSES.has(current.status)) {
+  if (current && !TERMINAL_STATUSES.has(hostRunStatus(current))) {
     return void reportRefusal(ctx, runInProgressRefusal(current.run_id, current.status), opts);
   }
 
@@ -297,7 +300,7 @@ async function runAbortFlow(ctx: ExtensionContext, opts: CockpitMenuOptions): Pr
   const cwd = ctx.cwd || process.cwd();
   const run = await requireOwnedRunForMenu(cwd, ctx, opts, "No live Workflow Cockpit host currently owns a run to abort.");
   if (!run) return;
-  if (TERMINAL_STATUSES.has(run.status)) {
+  if (TERMINAL_STATUSES.has(hostRunStatus(run))) {
     return void report(ctx, "No active non-terminal run to abort.", "info", opts);
   }
 
@@ -322,23 +325,52 @@ async function runInteractiveMenu(ctx: ExtensionContext, opts: CockpitMenuOption
   const connected = opts.hostClient.connected || (await opts.hostClient.probeAndConnect(cwd));
   let hasSelectableGate = false;
   let hasActiveOwnedRun = false;
+  let hasBoundRun = false;
+  let resumableRunId: string | undefined;
+
+  const envRun = envRes.ok ? envRes.envelope.run : null;
+  let hostOwnsCurrentRun = false;
 
   if (connected) {
     const statusRes = await opts.hostClient.status(cwd);
-    if (statusRes.ok && statusRes.value.run && statusRes.value.claim !== "live_foreign") {
-      hasActiveOwnedRun = !TERMINAL_STATUSES.has(statusRes.value.run.status);
-      const gateRes = await opts.hostClient.gate(cwd);
-      if (gateRes.ok && gateRes.value.gate.selectable && !gateRes.value.gate.blocked) {
-        hasSelectableGate = gateRes.value.gate.options.length > 0;
+    if (statusRes.ok && statusRes.value.run) {
+      if (statusRes.value.claim === "live_foreign") {
+        return void reportRefusal(ctx, foreignOwnerRefusal(statusRes.value.run.run_id), opts);
+      }
+      const { run, claim, resume } = statusRes.value;
+      const status = hostRunStatus(run);
+      hasBoundRun = true;
+      hostOwnsCurrentRun = claim === "owned" && run.run_id === envRun?.run_id;
+      hasActiveOwnedRun = !TERMINAL_STATUSES.has(status);
+      if (claim === "owned" && status === "failed" && !run.process_live && resume?.available && resume.token) {
+        resumableRunId = run.run_id;
+      }
+      if (hasActiveOwnedRun) {
+        const gateRes = await opts.hostClient.gate(cwd);
+        if (gateRes.ok && gateRes.value.gate.selectable && !gateRes.value.gate.blocked) {
+          hasSelectableGate = gateRes.value.gate.options.length > 0;
+        }
       }
     }
-  } else if (envRes.ok && envRes.envelope.run?.owner === "live_foreign") {
-    return void reportRefusal(ctx, foreignOwnerRefusal(envRes.envelope.run.run_id), opts);
+  }
+  if (!hostOwnsCurrentRun && envRun?.owner === "live_foreign") {
+    return void reportRefusal(ctx, foreignOwnerRefusal(envRun.run_id), opts);
+  }
+
+  const canAdoptPaused =
+    !hasBoundRun &&
+    envRun !== null &&
+    envRun.status === "paused" &&
+    envRun.owner !== "live_foreign";
+  if (!hasBoundRun && envRun?.status === "failed" && envRun.owner !== "live_foreign") {
+    resumableRunId = envRun.run_id;
   }
 
   const actions: string[] = [];
   if (hasSelectableGate) actions.push(ACTION_DECIDE);
-  if (!hasActiveOwnedRun) actions.push(ACTION_START);
+  if (canAdoptPaused) actions.push(ACTION_ADOPT);
+  if (resumableRunId) actions.push(ACTION_RESUME);
+  if (!hasBoundRun && !canAdoptPaused) actions.push(ACTION_START);
   if (hasActiveOwnedRun) actions.push(ACTION_ABORT);
   actions.push(ACTION_STATUS);
 
@@ -347,6 +379,10 @@ async function runInteractiveMenu(ctx: ExtensionContext, opts: CockpitMenuOption
   switch (pick.value) {
     case ACTION_DECIDE:
       return runDecideFlow(ctx, opts);
+    case ACTION_ADOPT:
+      return runAdoptFlow(ctx, opts);
+    case ACTION_RESUME:
+      return runResumeFlow(ctx, opts, resumableRunId);
     case ACTION_START:
       return runStartFlow(ctx, opts);
     case ACTION_ABORT:
@@ -377,6 +413,13 @@ export async function handleCockpitCommand(
   if (sub === "decide") return runDecideFlow(ctx, opts);
   if (sub === "start") return runStartFlow(ctx, opts, tokens[1]);
   if (sub === "abort") return runAbortFlow(ctx, opts);
+  if (sub === "adopt") return runAdoptFlow(ctx, opts, tokens[1]);
+  if (sub === "resume") return runResumeFlow(ctx, opts, tokens[1]);
 
-  report(ctx, `Usage: /${COMMAND_NAME} [status|menu|start [workflow_id]|decide|abort]`, "warning", opts);
+  report(
+    ctx,
+    `Usage: /${COMMAND_NAME} [status|menu|start [workflow_id]|decide|abort|adopt [run_id]|resume [run_id]]`,
+    "warning",
+    opts,
+  );
 }

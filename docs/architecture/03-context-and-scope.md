@@ -86,19 +86,21 @@ changes only through `specify workflow resume`. The headless host adds one artif
   `workflow_cockpit/integrations/pi/` into `.pi/extensions/workflow-cockpit/` as `managed`
   artifacts (with `.workflow-cockpit-artifact` version sidecars) and installs
   `cockpit-run-context` into `.agents/skills/cockpit-run-context/SKILL.md` as `user_editable`.
-  Inside Pi, the adapter exposes four read-only tools (`cockpit_status`, `cockpit_gate`,
+  Inside Pi, the adapter exposes eight tools—four read-only (`cockpit_status`, `cockpit_gate`,
   `cockpit_feature_files`, `cockpit_read_feature_file`; labeled `view: "owner"` when backed by a
-  live host owning the run, else `view: "file"`), three confirmed UI-only lifecycle tools
-  (`cockpit_start`, `cockpit_decide`, `cockpit_abort` routed through
+  live host owning the run, else `view: "file"`) and four confirmed UI-only lifecycle tools
+  (`cockpit_start`, `cockpit_decide`, `cockpit_abort`, `cockpit_adopt` routed through
   `<worktree>/.workflow-cockpit.sock` after one-keypress `ctx.ui.confirm`, refusing with
-  `ui_required` when `!ctx.hasUI`), the direct `/spec-kit-cockpit` command (`alt+c`) for full
-  process-graph inspection and direct gate/start/abort actions outside the model loop, and—in UI
-  modes only—an inline width-aware `"workflow-cockpit-status"` widget driven by host events (with
-  automatic fallback to bounded file-view polling) plus deduplicated gate-open notifications and
-  host-event agent wake (without autonomous decision-making). Closing Pi disconnects only the
-  client socket so a live host keeps running; it never spawns `specify` or signals processes
-  ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)). Run handover (`adopt`/`resume`)
-  is reserved for the next stacked slice.
+  `ui_required` when `!ctx.hasUI`)—with no agent tool for failed-run resume. The direct
+  `/spec-kit-cockpit` command (`alt+c`) provides full process-graph inspection and direct
+  gate/start/abort/adopt actions plus strictly user-only failed-run `resume` (warning that
+  restarting discards failure evidence before adopting and calling host `op: "resume"`) outside
+  the model loop. In UI modes only, an inline width-aware `"workflow-cockpit-status"` widget is
+  driven by host events (with automatic fallback to bounded file-view polling) alongside
+  deduplicated gate-open notifications and host-event agent wake (without autonomous
+  decision-making). Closing Pi disconnects only the client socket so a live host keeps running;
+  the adapter never spawns `specify` or signals processes
+  ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
 - **Adoption, inspection, and deletion:** the launch screen lists bounded, read-only run descriptors.
   An adoptable `paused` run can be claimed and decided and an adoptable `failed` run claimed and
   resumed once from its recorded step; any usable run (including `running`, terminal, or

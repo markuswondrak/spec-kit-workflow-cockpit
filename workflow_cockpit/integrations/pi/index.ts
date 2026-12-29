@@ -22,6 +22,7 @@ import {
   type CommandExecutionReport,
 } from "./cockpit_menu.ts";
 import type { ReadEnvelope } from "./envelope.ts";
+import { createCockpitAdoptTool } from "./handover.ts";
 import {
   createCockpitHostClient,
   type CockpitHostClient,
@@ -277,7 +278,7 @@ export function createWorkflowCockpitExtension(
     pi.registerTool(createCockpitFeatureFilesTool(readToolConfig));
     pi.registerTool(createCockpitReadFeatureFileTool(readToolConfig));
 
-    const lifecycleTools = createLifecycleTools({
+    const lifecycleConfig = {
       session,
       hostClient,
       executable: options.executable,
@@ -285,7 +286,7 @@ export function createWorkflowCockpitExtension(
       timeoutMs: options.timeoutMs,
       installTimeoutMs: options.installTimeoutMs,
       maxBufferBytes: options.maxBufferBytes,
-      onRefresh: async (cwd, ctx) => {
+      onRefresh: async (cwd: string, ctx: ExtensionContext) => {
         const [read, ownership] = await Promise.all([
           readFileView(cwd, {
             session,
@@ -304,10 +305,12 @@ export function createWorkflowCockpitExtension(
           controller.applyEnvelope(read.envelope, ctx);
         }
       },
-    });
-    for (const tool of lifecycleTools) {
+    };
+    for (const tool of createLifecycleTools(lifecycleConfig)) {
       pi.registerTool(tool);
     }
+    // 8th and final tool (ADR-0010). Resume is strictly user-only via /spec-kit-cockpit resume!
+    pi.registerTool(createCockpitAdoptTool(lifecycleConfig));
 
     const menuOptions = {
       session,
@@ -323,7 +326,7 @@ export function createWorkflowCockpitExtension(
 
     pi.registerCommand(COMMAND_NAME, {
       description:
-        "Workflow Cockpit status, process graph, and direct gate/start/abort actions",
+        "Workflow Cockpit status, process graph, and direct start/decide/abort/adopt/resume actions",
       handler: async (args, ctx) => {
         await handleCockpitCommand(args, ctx, menuOptions);
       },

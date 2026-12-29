@@ -80,7 +80,7 @@ artifacts, and publishes a GitHub Release with generated notes. GitHub is the di
 PyPI publishing is deliberately not configured.
 
 The opt-in real-`specify` (`WORKFLOW_COCKPIT_REAL_SPECIFY`) and real-Pi
-(`WORKFLOW_COCKPIT_REAL_PI`, `tests/contract/test_real_pi.py` and
-`tests/contract/test_real_pi_lifecycle.py`) contract suites skip cleanly unless pointed at a
-pinned executable; every other suite is capability-gated. WSL uses the same command and is
-validated manually.
+(`WORKFLOW_COCKPIT_REAL_PI`, `tests/contract/test_real_pi.py`,
+`tests/contract/test_real_pi_lifecycle.py`, and `tests/contract/test_real_pi_handover.py`)
+contract suites skip cleanly unless pointed at a pinned executable; every other suite is
+capability-gated. WSL uses the same command and is validated manually.
