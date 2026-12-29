@@ -27,13 +27,15 @@ existing `CockpitSession` and `EngineSupervisor`. It adds no lifecycle logic of 
   is the one path every surface already knows and it needs no registry.
 - **Messages.** A request carries `id` and `op`; a response echoes `id` verbatim and carries
   `ok` plus either `result` or a structured `error` object (`code`, `message`, `action`,
-  `details`). Every message carries `protocol_version` (starts at 1). Events (`gate_open`,
+  `details`). Responses and events carry `protocol_version` (2 since run-bound Abort). Events (`gate_open`,
   `status_changed`, `terminal`) carry no `id`, a `seq`, and are delivered to every connected client
-  in order.
+  in order. `status_changed` covers step and graph progress, not elapsed time alone.
 - **Operations.** `list`, `validate`, `start`, `status`, `gate`, `decide`, `abort`, `adopt`,
-  `resume`. `start` refuses when the current-run pointer names a non-terminal run, naming the run
+  `resume`. `validate` checks inputs without selecting a workflow. `start` refuses to replace a
+  bound session even before publication, and refuses a non-terminal current-run pointer, naming the run
   and the adopt/abort alternatives, through the same `StartGuard` the TUI uses. `decide` accepts
-  only an option the workflow declares and only with the gate's current token; mutating operations
+  only an option the workflow declares and only with the gate's current token. `abort` requires the
+  confirmed `run_id` and refuses a mismatch before signalling. Mutating operations
   serialise on one asyncio lock, so a second decide sees the consumed ledger and is refused.
 - **Ownership.** The host holds the existing durable claim (ADR-0013) and introduces no new owner
   record, registry, or heartbeat. A controller is identified by that claim, not by a connection:

@@ -217,9 +217,15 @@ test("poller is strictly non-overlapping, cleans up idempotently on shutdown, an
   assert.equal(tui.notifications.length, 1);
   assert.equal(controller.isPolling, true);
 
-  // Host-connected seam (#39): pauses file-view polling and allows pushed envelopes.
+  // Only events for the displayed run can replace polling.
   controller.setHostConnected(true);
   assert.equal(controller.isHostConnected, true);
+  assert.equal(controller.isPolling, true);
+  await controller.pollOnce();
+  assert.equal(calls.length, 2);
+  controller.setHostConnected(true, tui.ctx, { ownsRun: true, ownedRunId: "other" });
+  assert.equal(controller.isPolling, true);
+  controller.setHostConnected(true, tui.ctx, { ownsRun: true, ownedRunId: controller.currentEnvelope!.run!.run_id });
   assert.equal(controller.isPolling, false);
   const callsBeforeHost = calls.length;
   await new Promise((resolve) => setTimeout(resolve, 90));
@@ -228,7 +234,7 @@ test("poller is strictly non-overlapping, cleans up idempotently on shutdown, an
   // Host pushes a new envelope directly without invoking the CLI.
   controller.applyEnvelope(liveFlatEnvelope(), tui.ctx);
   assert.equal(calls.length, callsBeforeHost);
-  assert.equal(tui.widgetCalls.length, 2);
+  assert.equal(tui.widgetCalls.length, 3);
 
   // Disconnecting host resumes polling; shutdown cancels timers and clears widget idempotently.
   controller.setHostConnected(false);
@@ -325,8 +331,8 @@ test("read tools refresh widget immediately and never call pi.sendMessage in #38
   assert.equal(tui.notifications.length, 1);
   assert.equal(sendMessageCalls, 0);
 
-  // Subsequent /spec-kit-cockpit shows full summary (including process graph) with only 1 toast.
-  await harness.commands.get("spec-kit-cockpit")!.handler("", tui.ctx);
+  // Subsequent /spec-kit-cockpit status shows full summary (including process graph) with only 1 toast.
+  await harness.commands.get("spec-kit-cockpit")!.handler("status", tui.ctx);
   assert.equal(tui.notifications.length, 2);
   assert.match(tui.notifications[1]!.message, /Process graph:/);
   assert.equal(sendMessageCalls, 0);

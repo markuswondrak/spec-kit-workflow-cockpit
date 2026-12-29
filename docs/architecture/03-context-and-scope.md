@@ -50,7 +50,7 @@ changes only through `specify workflow resume`. The headless host adds one artif
 | `$EDITOR` | suspend/restore Textual while paused at a gate | interactive |
 | External agent | `cockpit-run-context` skill reads the context index only | read |
 | Other frontends | `context --json` envelope, `install`, and the host socket | read/write |
-| Pi agent | Managed `.pi/extensions/workflow-cockpit/*.ts` adapter (read tools over `context --json`, `/spec-kit-cockpit`) and `.agents/skills/` skill | read |
+| Pi agent | Managed `.pi/extensions/workflow-cockpit/*.ts` adapter (`context --json`, `.workflow-cockpit.sock`, `/spec-kit-cockpit` / `alt+c`, read and confirmed lifecycle tools) and `.agents/skills/` skill | read/write |
 | Host socket | `.workflow-cockpit.sock` at the worktree root (gitignored) | read/write |
 
 ## External interfaces
@@ -86,14 +86,19 @@ changes only through `specify workflow resume`. The headless host adds one artif
   `workflow_cockpit/integrations/pi/` into `.pi/extensions/workflow-cockpit/` as `managed`
   artifacts (with `.workflow-cockpit-artifact` version sidecars) and installs
   `cockpit-run-context` into `.agents/skills/cockpit-run-context/SKILL.md` as `user_editable`.
-  Inside Pi, the adapter exposes four read-only, view-labeled (`"file"`) tools (`cockpit_status`,
-  `cockpit_gate`, `cockpit_feature_files`, `cockpit_read_feature_file`) backed by
-  `workflow-cockpit context --json`, the direct `/spec-kit-cockpit` command (including the full
-  formatted process graph) outside the model loop, and—in UI modes only—an inline width-aware
-  `"workflow-cockpit-status"` widget driven by bounded non-overlapping polling over Python
-  `GraphProjector` output plus deduplicated human-facing gate-open notifications, without spawning
-  `specify` or signalling processes
-  ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)).
+  Inside Pi, the adapter exposes four read-only tools (`cockpit_status`, `cockpit_gate`,
+  `cockpit_feature_files`, `cockpit_read_feature_file`; labeled `view: "owner"` when backed by a
+  live host owning the run, else `view: "file"`), three confirmed UI-only lifecycle tools
+  (`cockpit_start`, `cockpit_decide`, `cockpit_abort` routed through
+  `<worktree>/.workflow-cockpit.sock` after one-keypress `ctx.ui.confirm`, refusing with
+  `ui_required` when `!ctx.hasUI`), the direct `/spec-kit-cockpit` command (`alt+c`) for full
+  process-graph inspection and direct gate/start/abort actions outside the model loop, and—in UI
+  modes only—an inline width-aware `"workflow-cockpit-status"` widget driven by host events (with
+  automatic fallback to bounded file-view polling) plus deduplicated gate-open notifications and
+  host-event agent wake (without autonomous decision-making). Closing Pi disconnects only the
+  client socket so a live host keeps running; it never spawns `specify` or signals processes
+  ([ADR 0018](../decisions/0018-pi-agent-extension-adapter.md)). Run handover (`adopt`/`resume`)
+  is reserved for the next stacked slice.
 - **Adoption, inspection, and deletion:** the launch screen lists bounded, read-only run descriptors.
   An adoptable `paused` run can be claimed and decided and an adoptable `failed` run claimed and
   resumed once from its recorded step; any usable run (including `running`, terminal, or

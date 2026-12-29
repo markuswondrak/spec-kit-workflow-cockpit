@@ -315,11 +315,26 @@ export function createStubRenderContext<TArgs>(args: TArgs, overrides: Record<st
   } as unknown as Omit<CockpitToolRenderContext, "args"> & { args: TArgs };
 }
 
+export type MockSentMessage = {
+  message: {
+    customType: string;
+    content: unknown;
+    display: boolean;
+    details?: unknown;
+  };
+  options?: {
+    triggerTurn?: boolean;
+    deliverAs?: "steer" | "followUp" | "nextTurn";
+  };
+};
+
 export type MockExtensionHarness = {
   api: ExtensionAPI;
   tools: Map<string, ToolDefinition<any, any, any>>;
   commands: Map<string, { description?: string; handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }>;
+  shortcuts: Map<string, { description?: string; handler: (ctx: ExtensionContext) => Promise<void> | void }>;
   handlers: Map<string, Array<(event: any, ctx: ExtensionContext) => any>>;
+  sentMessages: MockSentMessage[];
 };
 
 export function createMockExtensionAPI(): MockExtensionHarness {
@@ -328,7 +343,12 @@ export function createMockExtensionAPI(): MockExtensionHarness {
     string,
     { description?: string; handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }
   >();
+  const shortcuts = new Map<
+    string,
+    { description?: string; handler: (ctx: ExtensionContext) => Promise<void> | void }
+  >();
   const handlers = new Map<string, Array<(event: any, ctx: ExtensionContext) => any>>();
+  const sentMessages: MockSentMessage[] = [];
 
   const api = {
     on(event: string, handler: (event: any, ctx: ExtensionContext) => any) {
@@ -346,7 +366,16 @@ export function createMockExtensionAPI(): MockExtensionHarness {
     ) {
       commands.set(name, options);
     },
+    registerShortcut(
+      shortcut: string,
+      options: { description?: string; handler: (ctx: ExtensionContext) => Promise<void> | void },
+    ) {
+      shortcuts.set(shortcut, options);
+    },
+    sendMessage(message: MockSentMessage["message"], options?: MockSentMessage["options"]) {
+      sentMessages.push({ message, options });
+    },
   } as unknown as ExtensionAPI;
 
-  return { api, tools, commands, handlers };
+  return { api, tools, commands, shortcuts, handlers, sentMessages };
 }

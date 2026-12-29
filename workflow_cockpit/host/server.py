@@ -139,7 +139,6 @@ class HostServer:
         self._stop = asyncio.Event()
         self._last_snapshot: Any = None
         self._last_gate_key: tuple | None = None
-        self._last_status: str | None = None
 
     # -- binding --------------------------------------------------------
 
@@ -313,19 +312,17 @@ class HostServer:
         """Events implied by the change between two snapshots, in a stable order."""
         events: list[tuple[str, dict[str, Any]]] = []
         status = getattr(current, "status", None)
-        if status != self._last_status:
-            self._last_status = status
-            if previous is not None or status:
-                events.append(
-                    (
-                        p.STATUS_CHANGED,
-                        {
-                            "run_id": getattr(current, "run_id", ""),
-                            "status": status,
-                            "current_step_id": getattr(current, "current_step_id", None),
-                        },
-                    )
+        if self._progress_key(previous) != self._progress_key(current):
+            events.append(
+                (
+                    p.STATUS_CHANGED,
+                    {
+                        "run_id": current.run_id,
+                        "status": status,
+                        "current_step_id": current.current_step_id,
+                    },
                 )
+            )
         gate = getattr(current, "gate", None)
         gate_key = None
         if gate is not None:
@@ -339,6 +336,25 @@ class HostServer:
         if terminal and not previous_terminal:
             events.append((p.TERMINAL, {"run": run_summary(current)}))
         return events
+
+    @staticmethod
+    def _progress_key(snapshot: Any) -> tuple | None:
+        if snapshot is None:
+            return None
+        projection = snapshot.graph_projection
+        # Live durations change every poll; only persisted progress warrants a refresh.
+        return (
+            snapshot.run_id,
+            snapshot.status,
+            snapshot.engine_status,
+            snapshot.current_step_id,
+            projection.current_node_id if projection else None,
+            projection.current_node_key if projection else None,
+            tuple(
+                (node.key, node.status, node.active, node.attempts, node.handled)
+                for node in projection.nodes
+            ) if projection else (),
+        )
 
     async def _release(self, snapshot: Any) -> None:
         """Free the claim, stop any live engine group, and exit (FR-026/027)."""

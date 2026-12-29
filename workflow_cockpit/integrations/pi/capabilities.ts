@@ -10,6 +10,7 @@
 import type {
   ExtensionContext,
   ExtensionUIContext,
+  ExtensionUIDialogOptions,
   ExtensionWidgetOptions,
   Theme,
 } from "@earendil-works/pi-coding-agent";
@@ -68,6 +69,14 @@ export type SafeSetWidgetResult =
       applied: false;
       reason: "no_ui" | "capability_missing" | "set_widget_failed";
       error?: string;
+    };
+
+export type SafeDialogResult<T> =
+  | { ok: true; value: T }
+  | {
+      ok: false;
+      reason: "no_ui" | "capability_missing" | "dialog_failed";
+      error: string;
     };
 
 export type UIProbeContext = {
@@ -184,5 +193,74 @@ export function safeSetWidget(
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     return { applied: false, reason: "set_widget_failed", error: detail };
+  }
+}
+
+/** Prompt a one-keypress confirmation dialog when UI mode and ``confirm`` exist. */
+export async function safeConfirm(
+  ctx: UIProbeContext | null | undefined,
+  title: string,
+  message: string,
+  opts?: ExtensionUIDialogOptions,
+): Promise<SafeDialogResult<boolean>> {
+  if (!hasDialogUI(ctx)) {
+    return { ok: false, reason: "no_ui", error: "Interactive UI is not available." };
+  }
+  const check = requireCapability(ctx, "confirm");
+  if (!check.ok) {
+    return { ok: false, reason: "capability_missing", error: check.error };
+  }
+  try {
+    const confirmed = await ctx!.ui!.confirm!(title, message, opts);
+    return { ok: true, value: Boolean(confirmed) };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: "dialog_failed", error: detail };
+  }
+}
+
+/** Prompt a selector dialog when UI mode and ``select`` exist. */
+export async function safeSelect(
+  ctx: UIProbeContext | null | undefined,
+  title: string,
+  options: string[],
+  opts?: ExtensionUIDialogOptions,
+): Promise<SafeDialogResult<string | undefined>> {
+  if (!hasDialogUI(ctx)) {
+    return { ok: false, reason: "no_ui", error: "Interactive UI is not available." };
+  }
+  const check = requireCapability(ctx, "select");
+  if (!check.ok) {
+    return { ok: false, reason: "capability_missing", error: check.error };
+  }
+  try {
+    const selected = await ctx!.ui!.select!(title, options, opts);
+    return { ok: true, value: selected };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: "dialog_failed", error: detail };
+  }
+}
+
+/** Prompt a single-line input dialog when UI mode and ``input`` exist. */
+export async function safeInput(
+  ctx: UIProbeContext | null | undefined,
+  title: string,
+  placeholder?: string,
+  opts?: ExtensionUIDialogOptions,
+): Promise<SafeDialogResult<string | undefined>> {
+  if (!hasDialogUI(ctx)) {
+    return { ok: false, reason: "no_ui", error: "Interactive UI is not available." };
+  }
+  const check = requireCapability(ctx, "input");
+  if (!check.ok) {
+    return { ok: false, reason: "capability_missing", error: check.error };
+  }
+  try {
+    const value = await ctx!.ui!.input!(title, placeholder, opts);
+    return { ok: true, value };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, reason: "dialog_failed", error: detail };
   }
 }

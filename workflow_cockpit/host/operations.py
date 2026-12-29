@@ -126,8 +126,8 @@ class HostOperations:
         workflow_id = self._require_workflow_id(args)
         values = args.get("values")
         values = dict(values) if isinstance(values, Mapping) else {}
-        await self._select(workflow_id)
-        resolved, errors = await asyncio.to_thread(self.session.validate, values)
+        await self._require_enabled(workflow_id)
+        resolved, errors = await self._call(self.session.validate_workflow, workflow_id, values)
         return {
             "workflow_id": workflow_id,
             "values": resolved,
@@ -174,9 +174,18 @@ class HostOperations:
                 refusal.action,
                 refusal.details(),
             )
+        # A start can bind the session before its current-run pointer is published.
+        if self.session.run_id:
+            raise p.HostError(
+                p.RUN_IN_PROGRESS,
+                f"This host is already bound to run '{self.session.run_id}'.",
+                "read status before starting a new run",
+                {"run_id": self.session.run_id},
+            )
         values = args.get("values")
         values = dict(values) if isinstance(values, Mapping) else {}
-        await self._select(workflow_id)
+        await self._require_enabled(workflow_id)
+        await self._call(self.session.select, workflow_id)
         snapshot = await self._call(self.session.start, values)
         return {"run": run_summary(snapshot)}
 
@@ -211,6 +220,16 @@ class HostOperations:
         return {"run": run_summary(snapshot), "option": option}
 
     async def _op_abort(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        run_id = args.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            raise p.HostError(p.BAD_REQUEST, "abort needs a 'run_id' string.", "name the confirmed run")
+        if run_id != self.session.run_id:
+            raise p.HostError(
+                p.RUN_ID_MISMATCH,
+                f"The host no longer owns the confirmed run '{run_id}'.",
+                "read status and confirm the current run before aborting",
+                {"expected_run_id": run_id, "actual_run_id": self.session.run_id},
+            )
         snapshot = await self._call(self.session.abort)
         result = getattr(self.session, "last_abort_result", None)
         return {
@@ -278,16 +297,15 @@ class HostOperations:
             )
         return workflow_id
 
-    async def _select(self, workflow_id: str) -> None:
-        try:
-            await asyncio.to_thread(self.session.select, workflow_id)
-        except Exception as exc:  # noqa: BLE001 - an unknown workflow is a bad request
+    async def _require_enabled(self, workflow_id: str) -> None:
+        entries = await self._call(self.session.list_workflows)
+        if not any(entry.id == workflow_id and entry.enabled for entry in entries):
             raise p.HostError(
                 p.BAD_REQUEST,
-                str(exc),
-                "list workflows and pass one of their ids",
+                f"Workflow '{workflow_id}' is not enabled in this project.",
+                "list workflows and pass an enabled id",
                 {"workflow_id": workflow_id},
-            ) from exc
+            )
 
     async def _call(self, func: Callable[..., Any], *args: Any) -> Any:
         try:

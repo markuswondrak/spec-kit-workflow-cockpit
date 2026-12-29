@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 #: Protocol shape version; bumped when the message shape changes (FR-019).
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 #: Maximum line length accepted in either direction (1 MiB).
 MAX_LINE_BYTES = 1024 * 1024
@@ -26,6 +26,7 @@ MAX_LINE_BYTES = 1024 * 1024
 #: Structured error codes named by contracts/host-protocol.md.
 HOST_ALREADY_RUNNING = "host_already_running"
 RUN_IN_PROGRESS = "run_in_progress"
+RUN_ID_MISMATCH = "run_id_mismatch"
 UNDECLARED_OPTION = "undeclared_option"
 CLAIM_LIVE_FOREIGN = "claim_live_foreign"
 GATE_NOT_OPEN = "gate_not_open"
@@ -40,6 +41,7 @@ ERROR_CODES = frozenset(
     {
         HOST_ALREADY_RUNNING,
         RUN_IN_PROGRESS,
+        RUN_ID_MISMATCH,
         UNDECLARED_OPTION,
         CLAIM_LIVE_FOREIGN,
         GATE_NOT_OPEN,

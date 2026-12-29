@@ -106,6 +106,7 @@ class ErrorCodeTests(unittest.TestCase):
         expected = {
             "host_already_running",
             "run_in_progress",
+            "run_id_mismatch",
             "undeclared_option",
             "claim_live_foreign",
             "gate_not_open",

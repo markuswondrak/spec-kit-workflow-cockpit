@@ -68,6 +68,13 @@ class HostOperationTests(unittest.IsolatedAsyncioTestCase):
         ok = await self.dispatch("validate", {"workflow_id": "demo", "values": {"spec": "x"}})
         self.assertTrue(ok["valid"])
 
+    async def test_only_enabled_workflows_can_be_validated_or_started(self):
+        self.session.run_id = None
+        for op in ("validate", "start"):
+            error = await self.refusal(op, {"workflow_id": "disabled", "values": {"spec": "x"}})
+            self.assertEqual(error.code, p.BAD_REQUEST)
+        self.assertFalse(self.session.started)
+
     async def test_validate_number_returns_exact_values_and_field_errors(self):
         definition = replace(self.session.definition, inputs=(InputSpec("n", type="number"),))
         self.session.validate = partial(validate_inputs, definition)
@@ -112,6 +119,7 @@ class HostOperationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_start_proceeds_with_no_current_run(self):
         rt.no_run(self.root)
+        self.session.run_id = None
         result = await self.dispatch("start", {"workflow_id": "demo", "values": {"spec": "x"}})
         self.assertTrue(self.session.started)
         self.assertEqual(result["run"]["run_id"], self.session.run_id)
@@ -155,10 +163,17 @@ class HostOperationTests(unittest.IsolatedAsyncioTestCase):
     # -- abort / adopt / resume -----------------------------------------
 
     async def test_abort_reports_the_bounded_best_effort_result(self):
-        result = await self.dispatch("abort")
+        result = await self.dispatch("abort", {"run_id": self.session.run_id})
         self.assertTrue(self.session.aborted)
         self.assertTrue(result["abort"]["signalled"])
         self.assertTrue(result["abort"]["reaped"])
+
+    async def test_abort_refuses_a_missing_or_replaced_run_without_signalling(self):
+        self.assertEqual((await self.refusal("abort")).code, p.BAD_REQUEST)
+        error = await self.refusal("abort", {"run_id": "previous"})
+        self.assertEqual(error.code, p.RUN_ID_MISMATCH)
+        self.assertEqual(error.details["actual_run_id"], self.session.run_id)
+        self.assertFalse(self.session.aborted)
 
     async def test_adopt_of_a_stale_claim_recovers_without_signalling(self):
         result = await self.dispatch("adopt", {"run_id": "cockpit-stale"})

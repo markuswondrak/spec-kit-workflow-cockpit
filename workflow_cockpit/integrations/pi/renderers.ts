@@ -1,6 +1,6 @@
 /**
- * Compact text formatters and Pi TUI renderers for the read tools and
- * ``/spec-kit-cockpit`` command.
+ * Compact text formatters, agent gate-wake text, and Pi TUI renderers for the
+ * Workflow Cockpit read tools, lifecycle tools, and ``/spec-kit-cockpit``.
  */
 
 import type {
@@ -16,6 +16,7 @@ import {
   type Condition,
   type ReadEnvelope,
 } from "./envelope.ts";
+import type { HostGatePayload } from "./host_client.ts";
 import {
   enrichFeatureFileEntries,
   formatFileLink,
@@ -24,8 +25,12 @@ import {
   type LinkRenderMode,
 } from "./links.ts";
 import type { CockpitError } from "./reader.ts";
-import { formatProcessGraphLines } from "./widget.ts";
+import type { LifecycleError } from "./refusals.ts";
 import type {
+  AbortParams,
+  AbortParamsSchema,
+  DecideParams,
+  DecideParamsSchema,
   EmptyParams,
   EmptyParamsSchema,
   FeatureFilesOutput,
@@ -33,22 +38,26 @@ import type {
   ReadFeatureFileOutput,
   ReadFeatureFileParams,
   ReadFeatureFileParamsSchema,
+  StartParams,
+  StartParamsSchema,
   StatusOutput,
 } from "./schemas.ts";
+import { formatProcessGraphLines } from "./widget.ts";
+
+export type CockpitToolDetails =
+  | { view: "file" | "owner"; ok: true; tool: string; summary: string; tuiText?: string }
+  | { view: "file"; ok: false; tool: string; error: CockpitError }
+  | { view: "owner"; ok: false; tool: string; error: LifecycleError; cancelled?: boolean };
 
 export type CockpitToolRenderContext<TParams extends TSchema = TSchema> = Parameters<
   NonNullable<ToolDefinition<TParams, CockpitToolDetails>["renderCall"]>
 >[2];
 
-export type CockpitToolDetails =
-  | { view: "file"; ok: true; tool: string; summary: string; tuiText?: string }
-  | { view: "file"; ok: false; tool: string; error: CockpitError };
-
 export type CommandSummaryOptions = {
+  view?: "file" | "owner";
   cwd?: string;
   linkMode?: LinkRenderMode;
 };
-
 const COMPACT_PREVIEW_LINES = 8;
 
 function formatConditionsLines(conditions: readonly Condition[]): string[] {
@@ -71,7 +80,8 @@ export function formatErrorText(error: CockpitError): string {
 }
 
 export function formatStatusText(output: StatusOutput): string {
-  const lines: string[] = ["[file view] Workflow Cockpit status"];
+  const viewTag = output.view === "owner" ? "[owner view]" : "[file view]";
+  const lines: string[] = [`${viewTag} Workflow Cockpit status`];
   if (output.run === null) {
     const pointerNote = output.pointer.detail ? ` (${output.pointer.detail})` : "";
     lines.push(`Run: none (pointer: ${output.pointer.state}${pointerNote})`);
@@ -82,6 +92,10 @@ export function formatStatusText(output: StatusOutput): string {
     lines.push(
       `Branch: ${output.run.branch ?? "unknown"} | owner: ${output.run.owner ?? "none"}`,
     );
+  }
+  if (output.owner_view) {
+    const live = output.owner_view.run?.process_live ? "live" : "idle";
+    lines.push(`Host claim: ${output.owner_view.claim} | process: ${live}`);
   }
   lines.push(`Step: ${formatStepDisplay(output.step)}`);
   if (output.step?.status) {
@@ -107,7 +121,8 @@ export function formatGateText(
   reviewFiles: readonly FeatureFileLink[] = [],
   mode: LinkRenderMode = "markdown",
 ): string {
-  const lines: string[] = ["[file view] Workflow Cockpit gate"];
+  const viewTag = output.view === "owner" ? "[owner view]" : "[file view]";
+  const lines: string[] = [`${viewTag} Workflow Cockpit gate`];
   if (output.gate === null) {
     lines.push(output.run_id ? `Gate: none open (run: ${output.run_id})` : "Gate: none open");
     lines.push(...formatConditionsLines(output.conditions));
@@ -185,14 +200,15 @@ export function formatFeatureFileText(
   return lines.join("\n");
 }
 
-/**
- * Format the read-only summary displayed by ``/spec-kit-cockpit``.
- */
+/** Format the read-only summary displayed by ``/spec-kit-cockpit``. */
 export function formatCommandSummary(
   envelope: ReadEnvelope,
-  options: CommandSummaryOptions = {},
+  viewOrOptions: "file" | "owner" | CommandSummaryOptions = {},
 ): string {
-  const lines: string[] = ["[file view] Workflow Cockpit"];
+  const options: CommandSummaryOptions =
+    typeof viewOrOptions === "string" ? { view: viewOrOptions } : viewOrOptions;
+  const viewTag = options.view === "owner" ? "[owner view]" : "[file view]";
+  const lines: string[] = [`${viewTag} Workflow Cockpit`];
   if (envelope.run === null) {
     const pointerDetail = envelope.pointer.detail ? ` — ${envelope.pointer.detail}` : "";
     lines.push(`Run: none (pointer: ${envelope.pointer.state}${pointerDetail})`);
@@ -251,6 +267,37 @@ export function formatCommandSummary(
   return lines.join("\n");
 }
 
+/** Message sent to wake the Pi agent when the host pushes a selectable ``gate_open`` event. */
+export function formatAgentGateWake(
+  runId: string,
+  gate: HostGatePayload,
+  reviewFiles: readonly FeatureFileLink[] = [],
+): string {
+  const gateId = gate.id ?? gate.runtime_step_id ?? "gate";
+  const scope = gate.scope_path.length > 0 ? `${gate.scope_path.join(" > ")} > ${gateId}` : gateId;
+  const lines = [
+    `[owner view] Workflow Cockpit paused at an open gate.`,
+    `Run ID: ${runId}`,
+    `Gate: ${scope}`,
+  ];
+  if (gate.message) {
+    lines.push(`Message: ${gate.message}`);
+  }
+  lines.push(`Declared options: ${gate.options.join(" | ")}`);
+  if (reviewFiles.length > 0) {
+    lines.push(
+      ...formatReviewFilesSection(reviewFiles, {
+        mode: "markdown",
+        heading: "Review files:",
+      }),
+    );
+  }
+  lines.push(
+    "Present this gate, any review file links above, and its exact declared options to the user, ask for their decision, and call cockpit_decide only after the user explicitly chooses an option. Never decide a gate autonomously.",
+  );
+  return lines.join("\n");
+}
+
 function reuseText<TParams extends TSchema>(context: CockpitToolRenderContext<TParams>): Text {
   return context.lastComponent instanceof Text ? context.lastComponent : new Text("", 0, 0);
 }
@@ -268,10 +315,11 @@ function renderResultBody<TParams extends TSchema>(
   options: ToolRenderResultOptions,
   theme: Theme,
   context: CockpitToolRenderContext<TParams>,
+  partialMessage = "Reading Cockpit file view…",
 ): Text {
   const component = reuseText(context);
   if (options.isPartial) {
-    component.setText(theme.fg("muted", "Reading Cockpit file view…"));
+    component.setText(theme.fg("muted", partialMessage));
     return component;
   }
 
@@ -281,7 +329,7 @@ function renderResultBody<TParams extends TSchema>(
       ? result.details.tuiText
       : firstTextContent(result);
   if (isError) {
-    component.setText(theme.fg("error", rawText || "Cockpit read failed."));
+    component.setText(theme.fg("error", rawText || "Cockpit operation failed."));
     return component;
   }
 
@@ -301,51 +349,65 @@ function renderResultBody<TParams extends TSchema>(
   return component;
 }
 
-export function createSimpleToolRenderers(toolName: string) {
+function createToolRenderers<TParams extends TSchema>(
+  formatCall: (args: StaticParams<TParams>, theme: Theme) => string,
+) {
   return {
     renderCall(
-      _args: EmptyParams,
+      args: StaticParams<TParams>,
       theme: Theme,
-      context: CockpitToolRenderContext<typeof EmptyParamsSchema>,
+      context: CockpitToolRenderContext<TParams>,
     ): Text {
       const component = reuseText(context);
-      component.setText(
-        `${theme.fg("toolTitle", theme.bold(toolName))} ${theme.fg("muted", "[file view]")}`,
-      );
+      component.setText(formatCall(args, theme));
       return component;
     },
     renderResult(
       result: AgentToolResult<CockpitToolDetails>,
       options: ToolRenderResultOptions,
       theme: Theme,
-      context: CockpitToolRenderContext<typeof EmptyParamsSchema>,
+      context: CockpitToolRenderContext<TParams>,
     ): Text {
       return renderResultBody(result, options, theme, context);
     },
   };
 }
 
+type StaticParams<TParams extends TSchema> = Parameters<
+  NonNullable<ToolDefinition<TParams, CockpitToolDetails>["renderCall"]>
+>[0];
+
+export function createSimpleToolRenderers(toolName: string, viewHint = "file view") {
+  return createToolRenderers<typeof EmptyParamsSchema>((_args: EmptyParams, theme) =>
+    `${theme.fg("toolTitle", theme.bold(toolName))} ${theme.fg("muted", `[${viewHint}]`)}`,
+  );
+}
+
 export function createReadFeatureFileRenderers() {
-  return {
-    renderCall(
-      args: ReadFeatureFileParams,
-      theme: Theme,
-      context: CockpitToolRenderContext<typeof ReadFeatureFileParamsSchema>,
-    ): Text {
-      const component = reuseText(context);
-      const pathDisplay = typeof args?.path === "string" && args.path.length > 0 ? args.path : "(missing path)";
-      component.setText(
-        `${theme.fg("toolTitle", theme.bold("cockpit_read_feature_file"))} ${theme.fg("accent", pathDisplay)} ${theme.fg("muted", "[file view]")}`,
-      );
-      return component;
-    },
-    renderResult(
-      result: AgentToolResult<CockpitToolDetails>,
-      options: ToolRenderResultOptions,
-      theme: Theme,
-      context: CockpitToolRenderContext<typeof ReadFeatureFileParamsSchema>,
-    ): Text {
-      return renderResultBody(result, options, theme, context);
-    },
-  };
+  return createToolRenderers<typeof ReadFeatureFileParamsSchema>((args: ReadFeatureFileParams, theme) => {
+    const pathDisplay = typeof args?.path === "string" && args.path.length > 0 ? args.path : "(missing path)";
+    return `${theme.fg("toolTitle", theme.bold("cockpit_read_feature_file"))} ${theme.fg("accent", pathDisplay)} ${theme.fg("muted", "[file view]")}`;
+  });
+}
+
+export function createStartToolRenderers() {
+  return createToolRenderers<typeof StartParamsSchema>((args: StartParams, theme) => {
+    const wf = typeof args?.workflow_id === "string" && args.workflow_id ? args.workflow_id : "(workflow)";
+    return `${theme.fg("toolTitle", theme.bold("cockpit_start"))} ${theme.fg("accent", wf)} ${theme.fg("muted", "[owner view]")}`;
+  });
+}
+
+export function createDecideToolRenderers() {
+  return createToolRenderers<typeof DecideParamsSchema>((args: DecideParams, theme) => {
+    const opt = typeof args?.option === "string" && args.option ? args.option : "(option)";
+    const run = typeof args?.run_id === "string" && args.run_id ? args.run_id : "(run)";
+    return `${theme.fg("toolTitle", theme.bold("cockpit_decide"))} ${theme.fg("accent", opt)} ${theme.fg("muted", `(${run}, owner view)`)}`;
+  });
+}
+
+export function createAbortToolRenderers() {
+  return createToolRenderers<typeof AbortParamsSchema>((args: AbortParams, theme) => {
+    const run = typeof args?.run_id === "string" && args.run_id ? args.run_id : "(run)";
+    return `${theme.fg("toolTitle", theme.bold("cockpit_abort"))} ${theme.fg("warning", run)} ${theme.fg("muted", "[owner view]")}`;
+  });
 }

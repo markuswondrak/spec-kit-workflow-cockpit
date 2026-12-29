@@ -59,7 +59,7 @@ export type ApplyEnvelopeOptions = {
 export type HostConnectionOptions = {
   /** True when the connected live host owns the current run (enables ``[owner view]``). */
   ownsRun?: boolean;
-  /** Run ID owned by the connected host; null accepts any active run in the envelope. */
+  /** Only a matching run can rely on host events instead of file polling. */
   ownedRunId?: string | null;
 };
 
@@ -163,7 +163,7 @@ export function createCockpitStatusController(
       hostOwnsRun &&
       envelope !== null &&
       envelope.run !== null &&
-      (hostOwnedRunId === null || envelope.run.run_id === hostOwnedRunId)
+      envelope.run.run_id === hostOwnedRunId
       ? "owner"
       : "file";
   };
@@ -298,6 +298,12 @@ export function createCockpitStatusController(
     applyOptions: ApplyEnvelopeOptions = {},
   ): void => {
     currentEnvelope = envelope;
+    if (effectiveViewMode(envelope) === "owner") {
+      clearTimer();
+      abortInFlight();
+    } else if (!inFlight && timer === null) {
+      scheduleNextPoll(generation);
+    }
     const targetCtx = ctx ?? activeSessionCtx;
     if (!targetCtx) return;
     applyWidget(envelope, targetCtx);
@@ -319,7 +325,7 @@ export function createCockpitStatusController(
   const scheduleNextPoll = (expectedGen: number): void => {
     if (
       options.disableAutoPoll ||
-      hostConnected ||
+      effectiveViewMode(currentEnvelope) === "owner" ||
       activeSessionCtx === null ||
       generation !== expectedGen
     ) {
@@ -334,7 +340,7 @@ export function createCockpitStatusController(
   };
 
   const pollOnce = async (): Promise<void> => {
-    if (inFlight || hostConnected || activeSessionCtx === null) return;
+    if (inFlight || effectiveViewMode(currentEnvelope) === "owner" || activeSessionCtx === null) return;
     const runGen = generation;
     const sessionCtx = activeSessionCtx;
     const cwd = readSafeCwd(sessionCtx);
@@ -356,7 +362,7 @@ export function createCockpitStatusController(
         maxBufferBytes: options.maxBufferBytes,
         signal: abort.signal,
       });
-      if (generation !== runGen || hostConnected || activeSessionCtx !== sessionCtx) {
+      if (generation !== runGen || abort.signal.aborted || activeSessionCtx !== sessionCtx) {
         return;
       }
       if (result.ok) {
@@ -379,9 +385,7 @@ export function createCockpitStatusController(
         pollAbort = null;
       }
       inFlight = false;
-      if (generation === runGen && !hostConnected && activeSessionCtx !== null) {
-        scheduleNextPoll(runGen);
-      }
+      scheduleNextPoll(runGen);
     }
   };
 
@@ -402,7 +406,7 @@ export function createCockpitStatusController(
     }
     activeSessionCtx = ctx;
     currentCwd = readSafeCwd(ctx) ?? currentCwd;
-    if (!hostConnected && !options.disableAutoPoll) {
+    if (!options.disableAutoPoll) {
       void pollOnce();
     }
   };
@@ -415,7 +419,8 @@ export function createCockpitStatusController(
     hostConnected = connected;
     hostOwnsRun = connected ? Boolean(hostOptions?.ownsRun) : false;
     hostOwnedRunId = connected && hostOwnsRun ? (hostOptions?.ownedRunId ?? null) : null;
-    if (connected) {
+    const ownerView = effectiveViewMode(currentEnvelope) === "owner";
+    if (ownerView) {
       clearTimer();
       abortInFlight();
     } else if (ctx && activeSessionCtx === null) {
@@ -428,7 +433,7 @@ export function createCockpitStatusController(
     if (currentEnvelope !== null && refreshTarget) {
       applyWidget(currentEnvelope, refreshTarget);
     }
-    if (!connected && activeSessionCtx !== null && !options.disableAutoPoll) {
+    if (!ownerView && activeSessionCtx !== null && !options.disableAutoPoll && timer === null) {
       void pollOnce();
     }
   };
@@ -440,6 +445,7 @@ export function createCockpitStatusController(
     clearTimer();
     abortInFlight();
     activeSessionCtx = null;
+    hostConnected = false;
     hostOwnsRun = false;
     hostOwnedRunId = null;
     currentEnvelope = null;

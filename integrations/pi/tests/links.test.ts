@@ -253,16 +253,16 @@ test("/spec-kit-cockpit emits OSC 8 links in TUI mode and Markdown links in non-
 
   const handler = harness.commands.get("spec-kit-cockpit")!.handler;
 
-  // TUI mode -> OSC 8 hyperlinks
+  // TUI mode -> OSC 8 hyperlinks via /spec-kit-cockpit status
   const tuiMock = createMockContext({ cwd: "/repo", mode: "tui", hasUI: true });
-  await handler("", tuiMock.ctx);
+  await handler("status", tuiMock.ctx);
   const tuiMsg = reports.at(-1)!.message;
   assert.ok(tuiMsg.includes("\x1b]8;;file:///repo/specs/037-pi-scaffold/spec.md\x07"));
   assert.equal(hasUnclosedOsc8(tuiMsg), false);
 
   // RPC / non-TUI mode -> Markdown links
   const rpcMock = createMockContext({ cwd: "/repo", mode: "rpc", hasUI: true });
-  await handler("", rpcMock.ctx);
+  await handler("status", rpcMock.ctx);
   const rpcMsg = reports.at(-1)!.message;
   assert.ok(rpcMsg.includes("[spec.md](file:///repo/specs/037-pi-scaffold/spec.md)"));
   assert.ok(!rpcMsg.includes("\x1b]8;"));

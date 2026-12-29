@@ -83,7 +83,7 @@ test("/spec-kit-cockpit shows run status, composed step, gate options, and condi
   assert.equal(harness.commands.has("cockpit"), false);
 
   const { ctx, notifications } = createMockContext({ mode: "tui", hasUI: true });
-  await harness.commands.get("spec-kit-cockpit")!.handler("", ctx);
+  await harness.commands.get("spec-kit-cockpit")!.handler("status", ctx);
 
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0]!.args, ["context", "--json"]);
@@ -195,7 +195,7 @@ test("session lifecycle binds cleanly, releases idempotently, and never captures
   assert.equal(calls[0]!.options.cwd, "/fresh/tool-cwd");
 
   const activeCmd = createMockContext({ cwd: "/fresh/cmd-cwd", mode: "tui", hasUI: true });
-  await harness.commands.get("spec-kit-cockpit")!.handler("", activeCmd.ctx);
+  await harness.commands.get("spec-kit-cockpit")!.handler("status", activeCmd.ctx);
   assert.equal(calls[1]!.options.cwd, "/fresh/cmd-cwd");
   assert.equal(activeCmd.notifications.length, 1);
 
@@ -208,21 +208,21 @@ test("/spec-kit-cockpit handles no-run, blocked gate, schema mismatch, CLI error
   const scenarios = [
     {
       label: "no-run",
-      args: "",
+      args: "status",
       response: () => ({ ok: true as const, stdout: JSON.stringify(noRunEnvelope()), stderr: "" }),
       expectedLevel: "info",
       expectedPattern: /Run: none \(pointer: empty\)/,
     },
     {
       label: "blocked-gate",
-      args: "",
+      args: "status",
       response: () => ({ ok: true as const, stdout: JSON.stringify(blockedGateEnvelope()), stderr: "" }),
       expectedLevel: "warning",
       expectedPattern: /Blocked: Undecidable gate/,
     },
     {
       label: "cli-error",
-      args: "",
+      args: "status",
       response: () => ({
         ok: false as const,
         kind: "exit_error" as const,
@@ -268,7 +268,7 @@ test("/spec-kit-cockpit handles no-run, blocked gate, schema mismatch, CLI error
   const mismatchHarness = createMockExtensionAPI();
   createWorkflowCockpitExtension({ runner: mismatchRunner })(mismatchHarness.api);
   const { ctx, notifications } = createMockContext({ mode: "tui", hasUI: true });
-  await mismatchHarness.commands.get("spec-kit-cockpit")!.handler("", ctx);
+  await mismatchHarness.commands.get("spec-kit-cockpit")!.handler("status", ctx);
   assert.equal(mismatchCalls.length, 2);
   assert.equal(notifications[0]!.type, "warning");
   assert.match(notifications[0]!.message, /\/reload/);
@@ -297,13 +297,18 @@ test("Pi 1.3.x discovers and loads installed plain .ts extension from .pi/extens
     assert.deepEqual(
       [...ext.tools.keys()].sort(),
       [
+        "cockpit_abort",
+        "cockpit_decide",
         "cockpit_feature_files",
         "cockpit_gate",
         "cockpit_read_feature_file",
+        "cockpit_start",
         "cockpit_status",
       ],
     );
+    assert.equal(ext.tools.has("cockpit_adopt"), false);
     assert.deepEqual([...ext.commands.keys()], ["spec-kit-cockpit"]);
+    assert.equal(ext.shortcuts.has("alt+c"), true);
     assert.equal(ext.handlers.has("session_start"), true);
     assert.equal(ext.handlers.has("session_shutdown"), true);
   } finally {
