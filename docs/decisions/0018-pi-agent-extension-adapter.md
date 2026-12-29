@@ -65,7 +65,7 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
   results `view: "owner"` (surfacing owner-side `claim`, `host`, `gate.token`, and `gate.ledger`);
   otherwise all read results come from the stateless read envelope labeled `view: "file"`.
 - **Headless host client and session attachment.** For lifecycle operations and live event
-  delivery, the adapter speaks ADR-0016's line-delimited JSON protocol (`protocol_version = 1`,
+  delivery, the adapter speaks ADR-0016's line-delimited JSON protocol (`protocol_version = 2`,
   1 MiB line bound, correlation `id`, pushed events `gate_open`, `status_changed`, `terminal`)
   over `<worktree>/.workflow-cockpit.sock`. On `session_start`, it silently reattaches when the
   socket is already live. When a lifecycle operation needs a host and none is listening, it
@@ -92,7 +92,7 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
     `op: "decide"` with `{ option, token }` only on confirm.
   - `cockpit_abort` (`{ run_id }`) validates `run_id` against the host-owned non-terminal run,
     shows a one-keypress `ctx.ui.confirm` naming `run_id`, workflow, and step, and calls host
-    `op: "abort"` only on confirm.
+    `op: "abort"` with the confirmed `run_id` for the host to check under its mutation lock.
   Run handover (`cockpit_adopt` and user-only `resume`) is intentionally excluded from this core
   lifecycle slice and reserved for the next stacked slice (#40).
 - **Direct `/spec-kit-cockpit` actions and `alt+c` shortcut.** A direct `/spec-kit-cockpit` slash
@@ -128,7 +128,7 @@ data inside `workflow-cockpit` and installed by `IntegrationInstaller`.
 - **Host-event updates, bounded polling fallback, gate notifications, and agent wake.** While
   connected to a live headless host, pushed `status_changed`, `gate_open`, and `terminal` events
   drive widget refreshes and notifications through the status controller's host-event seam; when
-  no host is attached or the socket disconnects, the controller falls back automatically to
+  no host owns the displayed run or the socket disconnects, the controller falls back automatically to
   bounded, non-overlapping file-view polling (`workflow-cockpit context --json`) within the 500 ms
   responsiveness budget without overlapping in-flight calls or blocking the UI. Executing any
   cockpit tool or `/spec-kit-cockpit` refreshes the widget immediately. When a gate opens, the

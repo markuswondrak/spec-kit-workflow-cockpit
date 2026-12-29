@@ -1,6 +1,6 @@
 /**
  * Unix-socket client for the Workflow Cockpit headless host
- * (``<worktree>/.workflow-cockpit.sock``, ADR-0016, ``protocol_version = 1``).
+ * (``<worktree>/.workflow-cockpit.sock``, ADR-0016, ``protocol_version = 2``).
  *
  * Spawns ``workflow-cockpit serve`` on demand via ``execFile`` (never spawns
  * ``specify`` and never signals any PID), recovers cleanly on
@@ -112,7 +112,7 @@ export type CockpitHostClient = {
     option: string,
     token: string,
   ): Promise<HostResult<{ run: HostRunSummary | null; option: string }>>;
-  abort(cwd: string): Promise<HostResult<HostAbortResult>>;
+  abort(cwd: string, runId: string): Promise<HostResult<HostAbortResult>>;
 };
 
 export function createCockpitHostClient(options: HostClientOptions): CockpitHostClient {
@@ -121,6 +121,9 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
 
   let socket: net.Socket | null = null;
+  let connecting: { path: string; client: net.Socket; promise: Promise<boolean> } | null = null;
+  let generation = 0;
+  let verified = false;
   let connectedPath: string | null = null;
   let connectedCwd: string | null = null;
   let decoder = new FrameDecoder(MAX_LINE_BYTES);
@@ -136,6 +139,10 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
   };
 
   const cleanupSocket = (reasonError?: LifecycleError): void => {
+    generation += 1;
+    connecting?.client.destroy();
+    connecting = null;
+    verified = false;
     const wasConnected = socket !== null;
     const current = socket;
     socket = null;
@@ -212,10 +219,11 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
     }
 
     const version = msg.protocol_version;
-    if (typeof version === "number" && version !== SUPPORTED_PROTOCOL_VERSION) {
-      void handleProtocolMismatch(version, connectedCwd || process.cwd());
+    if (version !== SUPPORTED_PROTOCOL_VERSION) {
+      void handleProtocolMismatch(typeof version === "number" ? version : 0, connectedCwd || process.cwd());
       return;
     }
+    verified = true;
 
     if (typeof msg.event === "string" && !("id" in msg)) {
       if (
@@ -254,21 +262,28 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
     if (socket !== null && !socket.destroyed && connectedPath === targetSocketPath) {
       return Promise.resolve(true);
     }
-    if (socket !== null) cleanupSocket();
+    if (connecting?.path === targetSocketPath) return connecting.promise;
+    if (socket !== null || connecting !== null) cleanupSocket();
 
-    return new Promise<boolean>((resolve) => {
+    const client = net.createConnection({ path: targetSocketPath });
+    const promise = new Promise<boolean>((resolve) => {
       let settled = false;
-      const client = net.createConnection({ path: targetSocketPath });
-      const timer = setTimeout(() => {
+      const fail = () => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
+        if (connecting?.client === client) connecting = null;
         client.destroy();
         resolve(false);
-      }, connectTimeoutMs);
+      };
+      const timer = setTimeout(fail, connectTimeoutMs);
       timer.unref?.();
+      client.once("error", fail);
+      client.once("close", fail);
 
       client.once("connect", () => {
-        if (settled) return;
+        if (connecting?.client !== client || client.destroyed) return fail();
+        connecting = null;
         settled = true;
         clearTimeout(timer);
         client.unref();
@@ -290,22 +305,24 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
         options.onConnectionChange?.(true);
         resolve(true);
       });
-
-      client.once("error", () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        client.destroy();
-        resolve(false);
-      });
     });
+    connecting = { path: targetSocketPath, client, promise };
+    return promise;
   };
 
   const probeAndConnect = (cwd: string): Promise<boolean> => connectSocket(socketPathFor(cwd), cwd);
 
   const ensureConnected = async (cwd: string): Promise<HostResult<true>> => {
     const sockPath = socketPathFor(cwd);
-    if (await connectSocket(sockPath, cwd)) return { ok: true, value: true };
+    const probe = connectSocket(sockPath, cwd);
+    const expected = generation;
+    const cancelled = {
+      ok: false,
+      error: { code: "host_unavailable", message: "Host connection cancelled.", action: "Retry.", details: null },
+    } as const;
+    const connected = await probe;
+    if (generation !== expected) return cancelled;
+    if (connected) return { ok: true, value: true };
 
     const runner = options.runner ?? defaultCommandRunner;
     const executable = resolveExecutable(options.executable);
@@ -314,6 +331,7 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
       timeoutMs: serveTimeoutMs,
       maxBufferBytes: options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES,
     });
+    if (generation !== expected) return cancelled;
 
     if (!serveOutcome.ok) {
       const wireErr = parseServeError(serveOutcome.stderr);
@@ -350,6 +368,18 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
     args?: Record<string, unknown>,
   ): Promise<HostResult<T>> => {
     const sockPath = socketPathFor(cwd);
+    // Older hosts mutate on validate and ignore run_id on abort. Never replay on an unverified socket.
+    if (["validate", "start", "abort"].includes(op) && (!verified || connectedPath !== sockPath || socket?.destroyed)) {
+      return {
+        ok: false,
+        error: {
+          code: "host_unavailable",
+          message: "The verified host connection closed.",
+          action: "Read cockpit_status and retry the action.",
+          details: null,
+        },
+      };
+    }
     if (
       (socket === null || socket.destroyed || connectedPath !== sockPath) &&
       !(await connectSocket(sockPath, cwd))
@@ -366,7 +396,7 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
     }
 
     const active = socket;
-    if (!active || active.destroyed) {
+    if (!active || active.destroyed || connectedPath !== sockPath) {
       return {
         ok: false,
         error: {
@@ -451,6 +481,6 @@ export function createCockpitHostClient(options: HostClientOptions): CockpitHost
       requestOp<{ run: HostRunSummary | null }>(cwd, "start", { workflow_id: workflowId, values }),
     decide: (cwd, option, token) =>
       requestOp<{ run: HostRunSummary | null; option: string }>(cwd, "decide", { option, token }),
-    abort: (cwd) => requestOp<HostAbortResult>(cwd, "abort"),
+    abort: (cwd, runId) => requestOp<HostAbortResult>(cwd, "abort", { run_id: runId }),
   };
 }

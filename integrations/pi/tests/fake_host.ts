@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { FrameDecoder, SOCKET_NAME } from "../../../workflow_cockpit/integrations/pi/host_protocol.ts";
+import { FrameDecoder, SOCKET_NAME, SUPPORTED_PROTOCOL_VERSION } from "../../../workflow_cockpit/integrations/pi/host_protocol.ts";
 
 export type FakeHostReply =
   | { ok: true; result: Record<string, unknown>; protocol_version?: number }
@@ -44,7 +44,7 @@ export async function startFakeHost(
         const wire = {
           id: msg.id,
           ...reply,
-          protocol_version: reply.protocol_version ?? 1,
+          protocol_version: reply.protocol_version ?? SUPPORTED_PROTOCOL_VERSION,
         };
         sock.write(`${JSON.stringify(wire)}\n`);
       }
@@ -63,7 +63,7 @@ export async function startFakeHost(
     requests,
     connectionCount: () => totalConnections,
     pushEvent(event: Record<string, unknown>) {
-      const payload = `${JSON.stringify({ protocol_version: 1, ...event })}\n`;
+      const payload = `${JSON.stringify({ protocol_version: SUPPORTED_PROTOCOL_VERSION, ...event })}\n`;
       for (const sock of sockets) {
         sock.write(payload);
       }

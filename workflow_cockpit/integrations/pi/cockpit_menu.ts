@@ -246,6 +246,18 @@ async function runStartFlow(
     if (!pick.value) return void report(ctx, "Start workflow cancelled.", "info", opts);
     workflowId = pick.value;
   }
+  if (!enabled.some((workflow) => workflow.id === workflowId)) {
+    return void report(ctx, `Workflow '${workflowId}' is not enabled in this project.`, "error", opts);
+  }
+  const status = await opts.hostClient.status(cwd);
+  if (!status.ok) return void reportRefusal(ctx, status.error, opts);
+  const current = status.value.run;
+  if (current && status.value.claim === "live_foreign") {
+    return void reportRefusal(ctx, foreignOwnerRefusal(current.run_id), opts);
+  }
+  if (current && !TERMINAL_STATUSES.has(current.status)) {
+    return void reportRefusal(ctx, runInProgressRefusal(current.run_id, current.status), opts);
+  }
 
   const values: Record<string, string> = {};
   let validation = await opts.hostClient.validate(cwd, workflowId, values);
@@ -297,7 +309,7 @@ async function runAbortFlow(ctx: ExtensionContext, opts: CockpitMenuOptions): Pr
   if (!confirmed.ok) return void report(ctx, confirmed.error, "error", opts);
   if (!confirmed.value) return void report(ctx, `Abort for run '${run.run_id}' cancelled.`, "info", opts);
 
-  const aborted = await opts.hostClient.abort(cwd);
+  const aborted = await opts.hostClient.abort(cwd, run.run_id);
   if (!aborted.ok) return void reportRefusal(ctx, aborted.error, opts);
   await refreshWidget(cwd, ctx, opts);
   report(ctx, `[owner view] Aborted run '${run.run_id}'.`, "info", opts);

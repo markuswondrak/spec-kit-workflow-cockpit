@@ -149,7 +149,7 @@ export function createWorkflowCockpitExtension(
     ): Promise<void> => {
       const envelope = (await refreshPromise) ?? controller.currentEnvelope;
       if (sessionGeneration !== expectedGen) return;
-      const entries = envelope?.feature_files.entries ?? [];
+      const entries = envelope?.run?.run_id === runId ? envelope.feature_files.entries : [];
       const reviewFiles = entries.length > 0 ? enrichFeatureFileEntries(entries, cwd ?? process.cwd()) : [];
       try {
         pi.sendMessage(

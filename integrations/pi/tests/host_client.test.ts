@@ -104,6 +104,27 @@ test("host client correlates requests, receives pushed events, and disconnects w
   }
 });
 
+test("concurrent probes share a socket and disconnect cancels pending connections and stale aborts", async () => {
+  const host = await startFakeHost(() => ({ ok: true, result: {} }));
+  const client = createCockpitHostClient({ session: createSessionLifecycleState() });
+  try {
+    const probe = () => client.probeAndConnect(host.root);
+    assert.deepEqual(await Promise.all([probe(), probe()]), [true, true]);
+    await client.status(host.root);
+    assert.equal(host.connectionCount(), 1);
+    client.disconnect();
+    assert.equal((await client.abort(host.root, "old-run")).ok, false);
+    assert.equal(host.connectionCount(), 1);
+    const pending = probe();
+    client.disconnect();
+    assert.equal(await pending, false);
+    assert.equal(client.connected, false);
+  } finally {
+    client.disconnect();
+    await host.close();
+  }
+});
+
 test("ensureConnected maps socket_path_too_long refusal from workflow-cockpit serve", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ck-l-"));
   fs.mkdirSync(path.join(root, ".specify"), { recursive: true });
@@ -140,7 +161,7 @@ test("protocol_version mismatch triggers ADR-0017 once-per-session install and /
   const host = await startFakeHost(() => ({
     ok: true,
     result: {},
-    protocol_version: 2,
+    protocol_version: 1,
   }));
 
   try {
@@ -222,6 +243,7 @@ test("ensureConnected launches workflow-cockpit serve and recovers cleanly on ho
 });
 
 test("cockpit_status and cockpit_gate label view:owner when backed by a live host owning the run", async () => {
+  let initializing = false;
   const host = await startFakeHost((op) => {
     if (op === "status") {
       return {
@@ -230,13 +252,13 @@ test("cockpit_status and cockpit_gate label view:owner when backed by a live hos
           host: { state: "serving", run: "paused", pid: 999 },
           claim: "owned",
           run: {
-            run_id: "cockpit-20261225-001",
+            run_id: initializing ? "new-run" : "cockpit-20261225-001",
             workflow_id: "spec-kit-extended-flow",
             workflow_name: "Extended Flow",
-            status: "paused",
-            engine_status: "paused",
-            current_step_id: "review-release:approval",
-            branch: "feat/39-lifecycle",
+            status: initializing ? "initializing" : "paused",
+            engine_status: initializing ? null : "paused",
+            current_step_id: initializing ? null : "review-release:approval",
+            branch: initializing ? null : "feat/39-lifecycle",
             process_live: true,
             adopted: false,
             read_only: false,
@@ -258,7 +280,7 @@ test("cockpit_status and cockpit_gate label view:owner when backed by a live hos
             on_reject: "retry",
             scope_path: ["review-release"],
             token: "tok-live-123",
-            ledger: { state: "ready", acknowledged: false, reason: "", reason_kind: "" },
+            ledger: { state: "ready", acknowledged: "", reason: "", reason_kind: "" },
             selectable: true,
             blocked: false,
           },
@@ -296,6 +318,16 @@ test("cockpit_status and cockpit_gate label view:owner when backed by a live hos
     assert.equal(gateData.gate.token, "tok-live-123");
     assert.equal(gateData.gate.selectable, true);
     assert.deepEqual(gateData.gate.options, ["approve", "revise", "reject"]);
+
+    initializing = true;
+    const next = await statusTool.execute("tc-own-3", {}, undefined, undefined, ctx);
+    assert.equal(Value.Check(statusTool.outputSchema!, next.structuredContent), true);
+    const data = next.structuredContent as Record<string, any>;
+    assert.equal(data.run.run_id, "new-run");
+    assert.equal(data.run.status, "initializing");
+    assert.equal(data.run.branch, null);
+    assert.equal(data.step, null);
+    assert.equal(data.projection, null);
 
     // session_shutdown leaves the host socket alive while disconnecting the extension client.
     const harness = createMockExtensionAPI();

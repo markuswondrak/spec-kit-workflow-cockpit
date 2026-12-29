@@ -198,6 +198,7 @@ export function mapWireHostError(
     case "socket_path_too_long":
       return socketPathTooLongRefusal(wire.message, details ?? undefined);
     case "unknown_op":
+    case "run_id_mismatch":
     case "bad_request":
     case "user_only":
       return {

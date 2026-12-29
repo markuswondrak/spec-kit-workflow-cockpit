@@ -43,7 +43,7 @@ function hostGate(overrides: Record<string, unknown> = {}) {
     on_reject: "retry",
     scope_path: ["review-release"],
     token: "tok-gate-1",
-    ledger: { state: "ready", acknowledged: false, reason: "", reason_kind: "" },
+    ledger: { state: "ready", acknowledged: "", reason: "", reason_kind: "" },
     selectable: true,
     blocked: false,
     ...overrides,
@@ -198,6 +198,7 @@ test("cockpit_decide and cockpit_abort enforce run_id, declared options, confirm
       return { ok: true, result: { run: hostRun("running"), option: args.option } };
     }
     if (op === "abort") {
+      assert.equal(args.run_id, "cockpit-20261225-001");
       abortCalls += 1;
       return { ok: true, result: { run: hostRun("aborted"), abort: { signalled: true, reaped: true, escalation: null } } };
     }

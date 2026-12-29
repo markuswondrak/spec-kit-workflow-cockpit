@@ -206,6 +206,20 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
 
     # -- events ----------------------------------------------------------
 
+    async def test_running_progress_refreshes_on_step_and_attempt_but_not_elapsed_time(self):
+        self.session.status = "running"
+        before = self.session.snapshot()
+        step = replace(before, current_step_id="next")
+        events = self.server._events_for(before, step)
+        self.assertEqual([name for name, _ in events], [p.STATUS_CHANGED])
+        self.assertEqual(events[0][1]["current_step_id"], "next")
+        graph = step.graph_projection
+        node, *rest = graph.nodes
+        timed = replace(step, graph_projection=replace(graph, nodes=(replace(node, duration_seconds=9), *rest)))
+        self.assertEqual(self.server._events_for(step, timed), [])
+        retry = replace(step, graph_projection=replace(graph, nodes=(replace(node, attempts=node.attempts + 1), *rest)))
+        self.assertEqual([name for name, _ in self.server._events_for(timed, retry)], [p.STATUS_CHANGED])
+
     async def test_events_are_delivered_in_order(self):
         await self.start()
         reader, writer = await self.connect()
@@ -253,6 +267,28 @@ class HostSocketTests(unittest.IsolatedAsyncioTestCase):
 
 class TerminalReleaseTests(unittest.IsolatedAsyncioTestCase):
     """A real session releases its durable claim when the host exits."""
+
+    async def test_validation_and_racing_start_preserve_the_unpublished_run(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        write_workflow(root)
+        write_workflow(root, {"workflow": {"id": "other"}, "steps": []}, workflow_id="other")
+        write_registry(root, {"demo": {"enabled": True}, "other": {"enabled": True}})
+        supervisor = FakeSupervisor()
+        session = CockpitSession(
+            CockpitEnvironment(root, compatibility_result()), engine=EngineRuntime(supervisor=supervisor)
+        )
+        self.addCleanup(session.close)
+        ops = HostOperations(session, project_root=root)
+        await ops.dispatch("start", {"workflow_id": "demo", "values": {"spec": "search"}})
+        selected = session.definition
+        self.assertTrue((await ops.dispatch("validate", {"workflow_id": "other"}))["valid"])
+        with self.assertRaises(p.HostError) as caught:
+            await ops.dispatch("start", {"workflow_id": "other"})
+        self.assertEqual(caught.exception.code, p.RUN_IN_PROGRESS)
+        self.assertIs(session.definition, selected)
+        self.assertTrue(session.snapshot().process_live)
 
     async def test_terminal_run_releases_the_claim_and_removes_the_socket(self):
         tmp = tempfile.TemporaryDirectory()
