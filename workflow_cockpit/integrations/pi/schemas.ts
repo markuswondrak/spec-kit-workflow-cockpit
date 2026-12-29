@@ -56,7 +56,7 @@ export const HostRunSummarySchema = Type.Object({
   workflow_id: Type.String(),
   workflow_name: Type.String(),
   status: Type.String(),
-  engine_status: Type.String(),
+  engine_status: NullableString,
   current_step_id: NullableString,
   branch: NullableString,
   process_live: Type.Boolean(),
@@ -74,7 +74,7 @@ export const OwnerStatusViewSchema = Type.Object({
 export const GateLedgerSchema = Type.Object({
   state: Type.String(),
   attempts: Type.Number(),
-  acknowledged: Type.Optional(Type.Boolean()),
+  acknowledged: Type.Optional(Type.String()),
   reason: Type.Optional(Type.String()),
   reason_kind: Type.Optional(Type.String()),
 });

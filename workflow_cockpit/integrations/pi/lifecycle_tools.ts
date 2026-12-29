@@ -384,7 +384,7 @@ export function createCockpitAbortTool(
         return okResult(name, `[owner view] Abort for run '${params.run_id}' cancelled by user.`, payload);
       }
 
-      const aborted = await config.hostClient.abort(cwd);
+      const aborted = await config.hostClient.abort(cwd, owned.run.run_id);
       if (!aborted.ok) return refusalResult(name, aborted.error);
       await config.onRefresh?.(cwd, ctx);
 

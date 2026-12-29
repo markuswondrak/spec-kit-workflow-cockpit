@@ -243,6 +243,10 @@ class CockpitSession:
             raise SessionError("No workflow selected.")
         return validate_inputs(self._definition, values)
 
+    def validate_workflow(self, workflow_id: str, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+        """Check inputs without replacing the bound definition or its coordinators."""
+        return validate_inputs(self.resolver.resolve(workflow_id), values)
+
     def start(self, values: dict[str, Any]) -> RunSnapshot:
         if self._definition is None:
             raise SessionError("No workflow selected.")

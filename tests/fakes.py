@@ -316,7 +316,11 @@ class FakeSession:
             return {}, {"spec": "Required."}
         return values, {}
 
+    def validate_workflow(self, workflow_id, values):
+        return self.validate(values)
+
     def start(self, values):
+        self.run_id = self.run_id or "cockpit-abcdef123456"
         self.started = True
         self.started_values = dict(values)
         return self.snapshot()

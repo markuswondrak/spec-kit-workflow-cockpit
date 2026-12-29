@@ -40,7 +40,7 @@ function hostGate(overrides: Record<string, unknown> = {}) {
     on_reject: "retry",
     scope_path: ["review-release"],
     token: "tok-gate-1",
-    ledger: { state: "ready", acknowledged: false, reason: "", reason_kind: "" },
+    ledger: { state: "ready", acknowledged: "", reason: "", reason_kind: "" },
     selectable: true,
     blocked: false,
     ...overrides,
@@ -226,7 +226,10 @@ test("/spec-kit-cockpit start prompts missing inputs, abort confirms/cancels, st
       return {
         ok: true,
         result: {
-          workflows: [{ id: "demo", name: "Demo", version: "1.0.0", description: "", enabled: true }],
+          workflows: [
+            { id: "demo", name: "Demo", version: "1.0.0", description: "", enabled: true },
+            { id: "disabled", name: "Other", version: "1.0.0", description: "", enabled: false },
+          ],
         },
       };
     }
@@ -243,7 +246,7 @@ test("/spec-kit-cockpit start prompts missing inputs, abort confirms/cancels, st
     if (op === "status") {
       return {
         ok: true,
-        result: { host: { state: "serving" }, claim: "owned", run: hostRun("paused"), resume: null, user_only: false },
+        result: { host: { state: "serving" }, claim: "owned", run: startedValues ? hostRun("paused") : null, resume: null, user_only: false },
       };
     }
     if (op === "gate") {
@@ -253,6 +256,7 @@ test("/spec-kit-cockpit start prompts missing inputs, abort confirms/cancels, st
       return { ok: false, error: { code: "stale_token", message: "The gate changed." } };
     }
     if (op === "abort") {
+      assert.equal(args.run_id, "cockpit-20261225-001");
       aborted = true;
       return {
         ok: true,
@@ -286,8 +290,16 @@ test("/spec-kit-cockpit start prompts missing inputs, abort confirms/cancels, st
       },
     });
 
+    await harness.commands.get("spec-kit-cockpit")!.handler("start disabled", ctx);
+    assert.match(notifications.at(-1)!.message, /not enabled/);
+    assert.ok(!host.requests.some((request) => request.op === "validate" || request.op === "start"));
+
     await harness.commands.get("spec-kit-cockpit")!.handler("start", ctx);
     assert.deepEqual(startedValues, { spec: "feature-39" });
+    const validations = host.requests.filter((request) => request.op === "validate").length;
+    await harness.commands.get("spec-kit-cockpit")!.handler("start demo", ctx);
+    assert.match(notifications.at(-1)!.message, /run_in_progress/);
+    assert.equal(host.requests.filter((request) => request.op === "validate").length, validations);
 
     // stale_token refusal maps cleanly via /spec-kit-cockpit decide.
     staleMode = true;

@@ -1,7 +1,7 @@
 /**
  * Wire types, 1 MiB bounded line framing (``FrameDecoder``), and worktree
  * socket-path discovery for the Workflow Cockpit headless host (ADR-0016,
- * ``protocol_version = 1``).
+ * ``protocol_version = 2``).
  *
  * Pure framing & types live apart from socket I/O so framing rules stay small
  * and directly testable without opening a socket.
@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { WireHostError } from "./refusals.ts";
 
-export const SUPPORTED_PROTOCOL_VERSION = 1 as const;
+export const SUPPORTED_PROTOCOL_VERSION = 2 as const;
 export const SOCKET_NAME = ".workflow-cockpit.sock" as const;
 export const MAX_LINE_BYTES = 1024 * 1024;
 export const VIEW_OWNER = "owner" as const;
@@ -36,7 +36,7 @@ export type HostRunSummary = {
   workflow_id: string;
   workflow_name: string;
   status: string;
-  engine_status: string;
+  engine_status: string | null;
   current_step_id: string | null;
   branch: string | null;
   process_live: boolean;
@@ -46,7 +46,7 @@ export type HostRunSummary = {
 
 export type HostGateLedger = {
   state: string;
-  acknowledged: boolean;
+  acknowledged: string;
   reason: string;
   reason_kind: string;
 };

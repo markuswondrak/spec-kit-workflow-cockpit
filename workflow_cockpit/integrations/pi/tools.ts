@@ -207,13 +207,15 @@ export function createCockpitStatusTool(
         ownsRun: isOwnerView,
         ownedRunId: isOwnerView ? ownerStatus.run!.run_id : null,
       });
+      const sameRun = !isOwnerView || ownerStatus.run!.run_id === envelope.run?.run_id;
+      const fileRun = sameRun ? envelope.run : null;
       const runPayload =
         isOwnerView && ownerStatus.run
           ? {
               run_id: ownerStatus.run.run_id,
-              workflow_id: ownerStatus.run.workflow_id || envelope.run?.workflow_id || null,
-              branch: ownerStatus.run.branch ?? envelope.run?.branch ?? null,
-              status: envelope.run === null ? ownerStatus.run.status : envelope.run.status,
+              workflow_id: ownerStatus.run.workflow_id || fileRun?.workflow_id || null,
+              branch: ownerStatus.run.branch ?? fileRun?.branch ?? null,
+              status: fileRun ? fileRun.status : ownerStatus.run.status,
               owner: ownerStatus.claim,
             }
           : envelope.run;
@@ -223,9 +225,9 @@ export function createCockpitStatusTool(
         schema_version: envelope.schema_version,
         pointer: envelope.pointer,
         run: runPayload,
-        step: envelope.step,
-        projection: summarizeProjection(envelope.projection),
-        conditions: envelope.conditions,
+        step: sameRun ? envelope.step : null,
+        projection: sameRun ? summarizeProjection(envelope.projection) : null,
+        conditions: sameRun ? envelope.conditions : [],
         owner_view: isOwnerView
           ? {
               protocol_version: SUPPORTED_PROTOCOL_VERSION,
@@ -274,7 +276,8 @@ export function createCockpitGateTool(
         ownedRunId: isOwnerView ? ownerStatus.run!.run_id : null,
       });
       let view: "file" | "owner" = VIEW_FILE;
-      let gate: GateOutput["gate"] = envelope.gate;
+      const sameRun = !isOwnerView || ownerStatus.run!.run_id === envelope.run?.run_id;
+      let gate: GateOutput["gate"] = sameRun ? envelope.gate : null;
       let runId = envelope.run?.run_id ?? null;
 
       if (isOwnerView && config.hostClient) {
@@ -282,7 +285,7 @@ export function createCockpitGateTool(
         runId = ownerStatus.run!.run_id;
         const gateRes = await config.hostClient.gate(cwd);
         if (gateRes.ok) {
-          gate = mergeOwnerGate(gateRes.value.gate, envelope.gate);
+          gate = mergeOwnerGate(gateRes.value.gate, gate);
         } else if (gateRes.error.code === "gate_not_open") {
           gate = null;
         }
@@ -294,10 +297,10 @@ export function createCockpitGateTool(
         pointer: envelope.pointer,
         run_id: runId,
         gate,
-        conditions: envelope.conditions,
+        conditions: sameRun ? envelope.conditions : [],
       };
       const reviewFiles =
-        payload.gate !== null
+        sameRun && payload.gate !== null
           ? enrichFeatureFileEntries(envelope.feature_files.entries, cwd)
           : [];
       const text = formatGateText(payload, reviewFiles, "markdown");
